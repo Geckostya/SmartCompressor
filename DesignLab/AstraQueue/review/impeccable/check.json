@@ -1,0 +1,368 @@
+{
+  "html": "file:///C:/Projects/SmartCompressor/DesignLab/AstraQueue/results/impeccable/index.html",
+  "external": [],
+  "errors": [],
+  "samples": [
+    {
+      "width": 1280,
+      "height": 1315,
+      "title": "Очередь — SmartCompressor",
+      "language": "ru",
+      "viewport": 1265,
+      "scrollWidth": 1265,
+      "images": 6,
+      "brokenImages": [],
+      "controls": [
+        {
+          "tag": "BUTTON",
+          "name": "Добавить пример",
+          "disabled": false,
+          "top": 110
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все6",
+          "disabled": false,
+          "top": 178
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе3",
+          "disabled": false,
+          "top": 178
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Готовы1",
+          "disabled": false,
+          "top": 178
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранены2",
+          "disabled": false,
+          "top": 178
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранить",
+          "disabled": false,
+          "top": 518
+        },
+        {
+          "tag": "BUTTON",
+          "name": "На компьютер",
+          "disabled": false,
+          "top": 518
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Разрешить доступ",
+          "disabled": false,
+          "top": 705
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Пауза",
+          "disabled": false,
+          "top": 434
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Начать заново",
+          "disabled": false,
+          "top": 1245
+        }
+      ],
+      "lowContrast": [],
+      "text": "SmartCompressor\nДемо\nОчередь 6\n Добавить пример\nВсе6\nВ работе3\nГотовы1\nСохранены2\nВидео · 02:41\nСжимается\n800 МБ → ≈ 280 МБ\nОколо 44 с\n64%\n\nVID_20261028_184538.mp4\n\nВидео · 00:48\nКопия готова\n240 МБ → 84 МБ\n\nВыберите, куда сохранить копию\n\nVID_20261028_171206.mp4\n\nСохранить\nНа компьютер\nФото\nНужен доступ\n60 МБ → ≈ 24 МБ\n\nНет доступа к оригиналу\n\nIMG_20261027_092114.jpg\n\nРазрешить доступ\nВидео · 01:12\nВ очереди\n360 МБ → ≈ 126 МБ\n\nНачнётся после текущего видео\n\nVID_20261026_081430.mp4\n\nВидео · 01:36\nКопия сохранена\n480 МБ → 180 МБ−63%\n\nНа этом устройстве · проверено\n\nVID_20261025_212008.mp4\n\nФото\nКопия сохранена\n18 МБ → 6 МБ−67%\n\nНа этом устройстве · проверено\n\nIMG_20260903_092114.jpg\n\nМесто для нового\nСэкономлено\n312 МБ\nЕщё можно\n946 МБ\nОсталось ≈\n3 мин\n\nПодтверждено копий: 2 · время без заблокированного файла\n\nПауза\n\nОригиналы остаются у вас.\nЭкономия учитывается только после подтверждения копии.\n\nДемонстрация · реальные файлы не меняются\nНачать заново",
+      "keyboard": [
+        {
+          "tag": "BUTTON",
+          "name": "Добавить пример",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все6",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе3",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Готовы1",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранены2",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранить",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "На компьютер",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Разрешить доступ",
+          "focusVisible": true
+        }
+      ]
+    },
+    {
+      "width": 412,
+      "height": 1413,
+      "title": "Очередь — SmartCompressor",
+      "language": "ru",
+      "viewport": 412,
+      "scrollWidth": 412,
+      "images": 6,
+      "brokenImages": [],
+      "controls": [
+        {
+          "tag": "BUTTON",
+          "name": "Добавить пример",
+          "disabled": false,
+          "top": 85
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все6",
+          "disabled": false,
+          "top": 339
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе3",
+          "disabled": false,
+          "top": 339
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Готовы1",
+          "disabled": false,
+          "top": 339
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранены2",
+          "disabled": false,
+          "top": 339
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранить",
+          "disabled": false,
+          "top": 661
+        },
+        {
+          "tag": "BUTTON",
+          "name": "На компьютер",
+          "disabled": false,
+          "top": 661
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Разрешить доступ",
+          "disabled": false,
+          "top": 834
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Пауза",
+          "disabled": false,
+          "top": 220
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Начать заново",
+          "disabled": false,
+          "top": 1357
+        }
+      ],
+      "lowContrast": [],
+      "text": "SmartCompressor\nДемо\nОчередь 6\n Добавить пример\nВсе6\nВ работе3\nГотовы1\nСохранены2\nВидео · 02:41\nСжимается\n800 МБ → ≈ 280 МБ\nОколо 44 с\n64%\n\nVID_20261028_184538.mp4\n\nВидео · 00:48\nКопия готова\n240 МБ → 84 МБ\n\nВыберите, куда сохранить копию\n\nVID_20261028_171206.mp4\n\nСохранить\nНа компьютер\nФото\nНужен доступ\n60 МБ → ≈ 24 МБ\n\nНет доступа к оригиналу\n\nIMG_20261027_092114.jpg\n\nРазрешить доступ\nВидео · 01:12\nВ очереди\n360 МБ → ≈ 126 МБ\n\nНачнётся после текущего видео\n\nVID_20261026_081430.mp4\n\nВидео · 01:36\nКопия сохранена\n480 МБ → 180 МБ−63%\n\nНа этом устройстве · проверено\n\nVID_20261025_212008.mp4\n\nФото\nКопия сохранена\n18 МБ → 6 МБ−67%\n\nНа этом устройстве · проверено\n\nIMG_20260903_092114.jpg\n\nСэкономлено\n312 МБ\nЕщё можно\n946 МБ\nОсталось ≈\n3 мин\n\nПодтверждено копий: 2 · время без заблокированного файла\n\nПауза\n\nОригиналы остаются у вас.\nЭкономия учитывается только после подтверждения копии.\n\nДемонстрация · реальные файлы не меняются\nНачать заново",
+      "keyboard": [
+        {
+          "tag": "BUTTON",
+          "name": "Добавить пример",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все6",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе3",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Готовы1",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранены2",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранить",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "На компьютер",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Разрешить доступ",
+          "focusVisible": true
+        }
+      ]
+    },
+    {
+      "width": 360,
+      "height": 1430,
+      "title": "Очередь — SmartCompressor",
+      "language": "ru",
+      "viewport": 360,
+      "scrollWidth": 360,
+      "images": 6,
+      "brokenImages": [],
+      "controls": [
+        {
+          "tag": "BUTTON",
+          "name": "Добавить пример",
+          "disabled": false,
+          "top": 85
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все6",
+          "disabled": false,
+          "top": 357
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе3",
+          "disabled": false,
+          "top": 357
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Готовы1",
+          "disabled": false,
+          "top": 357
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранены2",
+          "disabled": false,
+          "top": 357
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранить",
+          "disabled": false,
+          "top": 679
+        },
+        {
+          "tag": "BUTTON",
+          "name": "На компьютер",
+          "disabled": false,
+          "top": 679
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Разрешить доступ",
+          "disabled": false,
+          "top": 851
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Пауза",
+          "disabled": false,
+          "top": 220
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Начать заново",
+          "disabled": false,
+          "top": 1374
+        }
+      ],
+      "lowContrast": [],
+      "text": "SmartCompressor\nДемо\nОчередь 6\n Добавить пример\nВсе6\nВ работе3\nГотовы1\nСохранены2\nВидео · 02:41\nСжимается\n800 МБ → ≈ 280 МБ\nОколо 44 с\n64%\n\nVID_20261028_184538.mp4\n\nВидео · 00:48\nКопия готова\n240 МБ → 84 МБ\n\nВыберите, куда сохранить копию\n\nVID_20261028_171206.mp4\n\nСохранить\nНа компьютер\nФото\nНужен доступ\n60 МБ → ≈ 24 МБ\n\nНет доступа к оригиналу\n\nIMG_20261027_092114.jpg\n\nРазрешить доступ\nВидео · 01:12\nВ очереди\n360 МБ → ≈ 126 МБ\n\nНачнётся после текущего видео\n\nVID_20261026_081430.mp4\n\nВидео · 01:36\nКопия сохранена\n480 МБ → 180 МБ−63%\n\nНа этом устройстве · проверено\n\nVID_20261025_212008.mp4\n\nФото\nКопия сохранена\n18 МБ → 6 МБ−67%\n\nНа этом устройстве · проверено\n\nIMG_20260903_092114.jpg\n\nСэкономлено\n312 МБ\nЕщё можно\n946 МБ\nОсталось ≈\n3 мин\n\nПодтверждено копий: 2 · время без заблокированного файла\n\nПауза\n\nОригиналы остаются у вас.\nЭкономия учитывается только после подтверждения копии.\n\nДемонстрация · реальные файлы не меняются\nНачать заново",
+      "keyboard": [
+        {
+          "tag": "BUTTON",
+          "name": "Добавить пример",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все6",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе3",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Готовы1",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранены2",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранить",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "На компьютер",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Разрешить доступ",
+          "focusVisible": true
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "pattern": "^Разрешить доступ$",
+      "target": {
+        "name": "Разрешить доступ",
+        "x": 196.9296875,
+        "y": 390.140625,
+        "hit": true
+      },
+      "changed": true,
+      "after": "SmartCompressor\nДемо\nОчередь 6\n Добавить пример\nВсе6\nВ работе3\nГотовы1\nСохранены2\nВидео · 02:41\nСжимается\n800 МБ → ≈ 280 МБ\nОколо 44 с\n64%\n\nVID_20261028_184538.mp4\n\nВидео · 00:48\nКопия готова\n240 МБ → 84 МБ\n\nВыберите, куда сохранить копию\n\nVID_20261028_171206.mp4\n\nСохранить\nНа компьютер\nФото\nВ очереди\n60 МБ → ≈ 24 МБ\n\nНачнётся после текущего видео\n\nIMG_20261027_092114.jpg\n\nВидео · 01:12\nВ очереди\n360 МБ → ≈ 126 МБ\n\nНачнётся после текущего видео\n\nVID_20261026_081430.mp4\n\nВидео · 01:36\nКопия сохранена\n480 МБ → 180 МБ−63%\n\nНа этом устройстве · проверено\n\nVID_20261025_212008.mp4\n\nФото\nКопия сохранена\n18 МБ → 6 МБ−67%\n\nНа этом устройстве · проверено\n\nIMG_20260903_092114.jpg\n\nСэкономлено\n312 МБ\nЕщё можно\n946 МБ\nОсталось ≈\n5 мин\n\nПодтверждено копий: 2\n\nПауза\n\nОригиналы остаются у вас.\nЭкономия учитывается только после подтверждения копии.\n\nДемонстрация · реальные файлы не меняются\nНачать заново\nДемо: доступ восстановлен. Фото добавлено в очередь"
+    }
+  ]
+}

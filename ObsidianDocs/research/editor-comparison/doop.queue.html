@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Очередь · SmartCompressor</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --background: #10171e;
+      --surface: #17232e;
+      --line: #344652;
+      --text: #eef4f7;
+      --muted: #b6c4cf;
+      --accent: #66e1c0;
+      --waiting: #f2bf6c;
+      --radius: 16px;
+      --gap: 16px;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--background); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+    main { max-width: 1120px; margin: auto; padding: 24px; }
+    header { padding-bottom: 20px; }
+    h1 { margin: 4px 0 0; font-size: clamp(28px, 5vw, 40px); line-height: 1.15; }
+    h2 { margin: 0 0 12px; font-size: 19px; }
+    p { margin: 0; }
+    .brand { color: var(--accent); font-weight: 700; }
+    .muted { color: var(--muted); }
+    .queue { display: grid; gap: var(--gap); align-items: start; }
+    .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+    .rows { list-style: none; margin: 0; padding: 0; }
+    .row { padding: 12px 0; border-top: 1px solid var(--line); }
+    .row:first-child { border-top: 0; }
+    .row:last-child { padding-bottom: 0; }
+    .file { font-weight: 650; overflow-wrap: anywhere; }
+    .done { color: var(--accent); }
+    .waiting { color: var(--waiting); }
+    .progress { height: 8px; background: var(--line); border-radius: 8px; overflow: hidden; margin: 12px 0; }
+    .progress span { display: block; height: 100%; width: 62%; background: var(--accent); }
+    .notice { border-left: 3px solid var(--waiting); padding-left: 12px; margin: 16px 0; }
+    button { min-height: 44px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-weight: 650; padding: 8px 12px; cursor: pointer; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    dialog { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); width: min(340px, 90vw); padding: 20px; }
+    dialog::backdrop { background: #0009; }
+    dialog form { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; margin-top: 16px; }
+    @media (min-width: 800px) { main { padding: 40px; } .queue { grid-template-columns: 3fr 2fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="brand">SmartCompressor</p>
+      <h1>Очередь обработки</h1>
+      <p class="muted">Задание № 024 · 3 файла · Исполнитель: Studio-PC</p>
+    </header>
+    <div class="queue">
+      <section class="panel" aria-labelledby="files">
+        <h2 id="files">Файлы</h2>
+        <ul class="rows">
+          <li class="row"><p class="file">IMG_0241.jpg</p><p class="done">Сохранено на телефоне</p></li>
+          <li class="row"><p class="file">VID_0242.mp4</p><p class="waiting">Готово на ПК · ожидает возврата</p></li>
+          <li class="row"><p class="file">VID_0243.mp4</p><p class="muted">Обработка на ПК · 62%</p></li>
+        </ul>
+      </section>
+      <section class="panel" aria-labelledby="job">
+        <h2 id="job">Ход задания</h2>
+        <p>VID_0243.mp4 · 62%</p>
+        <div class="progress" role="progressbar" aria-label="Обработка VID_0243.mp4" aria-valuenow="62" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+        <p class="muted">1 из 3 файлов сохранён на телефоне.</p>
+        <p class="notice muted">Компьютер вернёт готовые файлы при восстановлении связи с телефоном.</p>
+        <button type="button" onclick="document.getElementById('cancel').showModal()">Отменить задание</button>
+      </section>
+    </div>
+    <dialog id="cancel" aria-labelledby="cancel-title">
+      <h2 id="cancel-title">Отменить задание?</h2>
+      <p>Обработка остановится. Оригиналы и уже сохранённые копии останутся на месте.</p>
+      <form method="dialog">
+        <button autofocus>Продолжить работу</button>
+        <button onclick="document.getElementById('job').textContent='Задание отменено'">Подтвердить отмену</button>
+      </form>
+    </dialog>
+  </main>
+</body>
+</html>

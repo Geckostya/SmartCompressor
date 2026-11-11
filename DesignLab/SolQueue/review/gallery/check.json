@@ -1,0 +1,310 @@
+{
+  "html": "file:///C:/Projects/SmartCompressor/DesignLab/SolQueue/results/gallery/index.html",
+  "external": [],
+  "errors": [],
+  "samples": [
+    {
+      "width": 1280,
+      "height": 900,
+      "title": "Очередь сжатия · SmartCompressor",
+      "language": "ru",
+      "viewport": 1280,
+      "scrollWidth": 1280,
+      "images": 6,
+      "brokenImages": [],
+      "controls": [
+        {
+          "tag": "BUTTON",
+          "name": "Приостановить",
+          "disabled": false,
+          "top": 38
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_184538.mp4, Видео, Сжатие, 68%",
+          "disabled": false,
+          "top": 257
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261028_163142.jpg, Фото, В очереди",
+          "disabled": false,
+          "top": 257
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261029_110207.mp4, Видео, Копия готова",
+          "disabled": false,
+          "top": 257
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261029_121438.jpg, Фото, Сохранено, размер уменьшен на 67%",
+          "disabled": false,
+          "top": 535
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261030_092114.jpg, Фото, Нет доступа",
+          "disabled": false,
+          "top": 535
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Вернуть доступ к IMG_20261030_092114.jpg",
+          "disabled": false,
+          "top": 798
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Закрыть просмотр",
+          "disabled": false,
+          "top": 270
+        }
+      ],
+      "lowContrast": [],
+      "text": "Очередь сжатия\nПриостановить\nОсвобождено\n16 МБ\nЕщё можно сэкономить\n+214 МБ\nВремя сжатия\n≈ 3 мин\nФайлы\n5\n68%\nСжатие\nВ очереди\nКопия готова\n−67%\nСохранено\nНет доступа\nВернуть доступ\nПросмотр\n\nВидео · VID_20261028_184538.mp4\n\nСжатие · 68%\n\nОценка размера копии · 248 МБ → 96 МБ",
+      "keyboard": [
+        {
+          "tag": "BUTTON",
+          "name": "Приостановить",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_184538.mp4, Видео, Сжатие, 68%",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261028_163142.jpg, Фото, В очереди",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261029_110207.mp4, Видео, Копия готова",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261029_121438.jpg, Фото, Сохранено, размер уменьшен на 67%",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261030_092114.jpg, Фото, Нет доступа",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Вернуть доступ к IMG_20261030_092114.jpg",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Закрыть просмотр",
+          "focusVisible": true
+        }
+      ]
+    },
+    {
+      "width": 412,
+      "height": 860,
+      "title": "Очередь сжатия · SmartCompressor",
+      "language": "ru",
+      "viewport": 412,
+      "scrollWidth": 412,
+      "images": 5,
+      "brokenImages": [],
+      "controls": [
+        {
+          "tag": "BUTTON",
+          "name": "Приостановить",
+          "disabled": false,
+          "top": 21
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_184538.mp4, Видео, Сжатие, 68%",
+          "disabled": false,
+          "top": 214
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261028_163142.jpg, Фото, В очереди",
+          "disabled": false,
+          "top": 214
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261029_110207.mp4, Видео, Копия готова",
+          "disabled": false,
+          "top": 214
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261029_121438.jpg, Фото, Сохранено, размер уменьшен на 67%",
+          "disabled": false,
+          "top": 405
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261030_092114.jpg, Фото, Нет доступа",
+          "disabled": false,
+          "top": 405
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Вернуть доступ к IMG_20261030_092114.jpg",
+          "disabled": false,
+          "top": 586
+        }
+      ],
+      "lowContrast": [],
+      "text": "Очередь сжатия\nПриостановить\nОсвобождено\n16 МБ\nЕщё можно сэкономить\n+214 МБ\nВремя сжатия\n≈ 3 мин\nФайлы\n5\n68%\nСжатие\nВ очереди\nКопия готова\n−67%\nСохранено\nНет доступа\nВернуть доступ",
+      "keyboard": [
+        {
+          "tag": "BUTTON",
+          "name": "Приостановить",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_184538.mp4, Видео, Сжатие, 68%",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261028_163142.jpg, Фото, В очереди",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261029_110207.mp4, Видео, Копия готова",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261029_121438.jpg, Фото, Сохранено, размер уменьшен на 67%",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261030_092114.jpg, Фото, Нет доступа",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Вернуть доступ к IMG_20261030_092114.jpg",
+          "focusVisible": true
+        }
+      ]
+    },
+    {
+      "width": 360,
+      "height": 780,
+      "title": "Очередь сжатия · SmartCompressor",
+      "language": "ru",
+      "viewport": 360,
+      "scrollWidth": 360,
+      "images": 5,
+      "brokenImages": [],
+      "controls": [
+        {
+          "tag": "BUTTON",
+          "name": "Приостановить",
+          "disabled": false,
+          "top": 21
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_184538.mp4, Видео, Сжатие, 68%",
+          "disabled": false,
+          "top": 214
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261028_163142.jpg, Фото, В очереди",
+          "disabled": false,
+          "top": 214
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261029_110207.mp4, Видео, Копия готова",
+          "disabled": false,
+          "top": 214
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261029_121438.jpg, Фото, Сохранено, размер уменьшен на 67%",
+          "disabled": false,
+          "top": 384
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261030_092114.jpg, Фото, Нет доступа",
+          "disabled": false,
+          "top": 384
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Вернуть доступ к IMG_20261030_092114.jpg",
+          "disabled": false,
+          "top": 546
+        }
+      ],
+      "lowContrast": [],
+      "text": "Очередь сжатия\nПриостановить\nОсвобождено\n16 МБ\nЕщё можно сэкономить\n+214 МБ\nВремя сжатия\n≈ 3 мин\nФайлы\n5\n68%\nСжатие\nВ очереди\nКопия готова\n−67%\nСохранено\nНет доступа\nВернуть доступ",
+      "keyboard": [
+        {
+          "tag": "BUTTON",
+          "name": "Приостановить",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_184538.mp4, Видео, Сжатие, 68%",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261028_163142.jpg, Фото, В очереди",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261029_110207.mp4, Видео, Копия готова",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261029_121438.jpg, Фото, Сохранено, размер уменьшен на 67%",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261030_092114.jpg, Фото, Нет доступа",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Вернуть доступ к IMG_20261030_092114.jpg",
+          "focusVisible": true
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "pattern": "^Вернуть доступ к",
+      "target": {
+        "name": "Вернуть доступ к IMG_20261030_092114.jpg",
+        "x": 179.9921875,
+        "y": 567.53125,
+        "hit": true
+      },
+      "changed": true,
+      "after": "Очередь сжатия\nПриостановить\nОсвобождено\n16 МБ\nЕщё можно сэкономить\n+226 МБ\nВремя сжатия\n≈ 4 мин\nФайлы\n5\n68%\nСжатие\nВ очереди\nКопия готова\n−67%\nСохранено\nВ очереди\n\nIMG_20261030_092114.jpg · В очереди"
+    }
+  ]
+}

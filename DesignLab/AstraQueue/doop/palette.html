@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Палитра компонентов · SmartCompressor</title><style data-doop-tokens>:root {
+  --color-canvas: #F4F2EB;
+  --color-surface: #FFFDF7;
+  --color-ink: #252B24;
+  --color-muted: #51594D;
+  --color-rule: #CFD3C6;
+  --color-inspector: #E9EDE3;
+  --color-deck: #243B30;
+  --color-on-deck: #FFFDF6;
+  --color-deck-muted: #DDE9DA;
+  --color-deck-edge: #668071;
+  --color-meter-fill: #D7F2A0;
+  --color-meter-bed: #536D5D;
+  --color-photo-overlay: #17251DEC;
+  --color-photo-edge: #FFFFFF70;
+  --color-saved: #21583D;
+  --color-alert-surface: #F4E3D8;
+  --color-alert-ink: #713719;
+  --color-alert-edge: #D9B6A2;
+  --color-selection: #466550;
+  --color-focus: #9A421D;
+  --color-shadow: #29392B22;
+  --font-interface: Arial, Helvetica, sans-serif;
+  --font-weight-strong: 700;
+  --text-base: 1rem;
+  --text-small: .875rem;
+  --text-section: 1.125rem;
+  --text-title: 1.875rem;
+  --text-figure: 2.75rem;
+  --text-figure-mobile: 2.25rem;
+  --text-metric: 1.875rem;
+  --text-metric-mobile: 1.375rem;
+  --text-reduction: 1.25rem;
+  --leading-body: 1.4;
+  --leading-tight: 1.12;
+  --tracking-title: -.04em;
+  --spacing-tight: 6px;
+  --spacing-inline: 12px;
+  --spacing-edge: 16px;
+  --spacing-group: 24px;
+  --spacing-page: 36px;
+  --spacing-target: 44px;
+  --spacing-icon: 16px;
+  --spacing-badge: 26px;
+  --spacing-meter: 8px;
+  --spacing-file-meter: 4px;
+  --radius-panel: 20px;
+  --radius-media: 14px;
+  --radius-control: 10px;
+  --radius-badge: 6px;
+  --radius-pill: 999px;
+  --container-screen: 1280px;
+  --container-inspector: 310px;
+  --container-dialog: 440px;
+}</style>
+<style>
+* {box-sizing:border-box}
+body {margin:0;padding:var(--spacing-page);font:var(--text-base)/var(--leading-body) var(--font-interface);color:var(--color-ink);background:var(--color-canvas)}
+h1 {font-size:var(--text-title);margin:0 0 var(--spacing-group);letter-spacing:var(--tracking-title)}
+h2 {font-size:var(--text-section);margin:0 0 var(--spacing-inline)}
+section {margin-bottom:var(--spacing-group)}
+ul {padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 240px),1fr));gap:var(--spacing-inline);margin:0}
+li {display:flex;align-items:center;gap:var(--spacing-inline);min-height:var(--spacing-target);background:var(--color-surface);border:1px solid var(--color-rule);border-radius:var(--radius-control);padding:var(--spacing-tight) var(--spacing-inline);min-width:0}
+code {font-size:var(--text-small);color:var(--color-muted);overflow-wrap:anywhere}
+.sample {flex:none}
+.swatch {width:var(--spacing-badge);height:var(--spacing-badge);border:1px solid var(--color-rule)}
+.size {height:var(--spacing-meter);background:var(--color-selection)}
+.examples {display:flex;gap:var(--spacing-inline);flex-wrap:wrap;margin-bottom:var(--spacing-group)}
+.example {padding:var(--spacing-inline);border-radius:var(--radius-control);font-weight:var(--font-weight-strong);background:var(--color-deck);color:var(--color-on-deck)}
+.saved {background:var(--color-saved);font-size:var(--text-reduction)}
+.alert {background:var(--color-alert-surface);color:var(--color-alert-ink)}
+.track {display:inline-block;width:110px;height:var(--spacing-meter);background:var(--color-meter-bed);border-radius:var(--radius-pill);vertical-align:middle;overflow:hidden;margin-inline-start:var(--spacing-inline)}
+.track span {display:block;width:54%;height:100%;background:var(--color-meter-fill);border-radius:inherit}
+</style></head><body>
+<h1>Палитра компонентов</h1>
+<div class="examples"><span class="example">Сжатие очереди <span class="track"><span></span></span></span>
+<span class="example saved">−70%</span><span class="example alert">Нет доступа к исходнику</span></div>
+<section><h2>Цвета</h2><ul><li><span class="sample swatch" style="background:var(--color-canvas)"></span><div><b>Фон</b><br><code>--color-canvas</code></div></li><li><span class="sample swatch" style="background:var(--color-surface)"></span><div><b>Кнопки и значки</b><br><code>--color-surface</code></div></li><li><span class="sample swatch" style="background:var(--color-ink)"></span><div><b>Текст</b><br><code>--color-ink</code></div></li><li><span class="sample swatch" style="background:var(--color-muted)"></span><div><b>Вторичный текст</b><br><code>--color-muted</code></div></li><li><span class="sample swatch" style="background:var(--color-rule)"></span><div><b>Разделители</b><br><code>--color-rule</code></div></li><li><span class="sample swatch" style="background:var(--color-inspector)"></span><div><b>Просмотр</b><br><code>--color-inspector</code></div></li><li><span class="sample swatch" style="background:var(--color-deck)"></span><div><b>Сводка</b><br><code>--color-deck</code></div></li><li><span class="sample swatch" style="background:var(--color-on-deck)"></span><div><b>Текст на тёмном</b><br><code>--color-on-deck</code></div></li><li><span class="sample swatch" style="background:var(--color-deck-muted)"></span><div><b>Подписи сводки</b><br><code>--color-deck-muted</code></div></li><li><span class="sample swatch" style="background:var(--color-deck-edge)"></span><div><b>Кромка сводки</b><br><code>--color-deck-edge</code></div></li><li><span class="sample swatch" style="background:var(--color-meter-fill)"></span><div><b>Прогресс и экономия</b><br><code>--color-meter-fill</code></div></li><li><span class="sample swatch" style="background:var(--color-meter-bed)"></span><div><b>Дорожка прогресса</b><br><code>--color-meter-bed</code></div></li><li><span class="sample swatch" style="background:var(--color-photo-overlay)"></span><div><b>Подложка на кадре</b><br><code>--color-photo-overlay</code></div></li><li><span class="sample swatch" style="background:var(--color-photo-edge)"></span><div><b>Кромка кадра</b><br><code>--color-photo-edge</code></div></li><li><span class="sample swatch" style="background:var(--color-saved)"></span><div><b>Метка сохранённой копии</b><br><code>--color-saved</code></div></li><li><span class="sample swatch" style="background:var(--color-alert-surface)"></span><div><b>Подложка ошибки</b><br><code>--color-alert-surface</code></div></li><li><span class="sample swatch" style="background:var(--color-alert-ink)"></span><div><b>Текст ошибки</b><br><code>--color-alert-ink</code></div></li><li><span class="sample swatch" style="background:var(--color-alert-edge)"></span><div><b>Кромка ошибки</b><br><code>--color-alert-edge</code></div></li><li><span class="sample swatch" style="background:var(--color-selection)"></span><div><b>Выбранный кадр</b><br><code>--color-selection</code></div></li><li><span class="sample swatch" style="background:var(--color-focus)"></span><div><b>Фокус</b><br><code>--color-focus</code></div></li><li><span class="sample swatch" style="background:var(--color-shadow)"></span><div><b>Тень</b><br><code>--color-shadow</code></div></li></ul></section><section><h2>Шрифт</h2><ul><li><div><b>Интерфейс</b><br><code>--font-interface</code></div></li></ul></section><section><h2>Насыщенность</h2><ul><li><div><b>Цифры и действия</b><br><code>--font-weight-strong</code></div></li></ul></section><section><h2>Типографика</h2><ul><li><span class="sample" style="font-size:var(--text-base)">420 МБ</span><div><b>Основной текст</b><br><code>--text-base</code></div></li><li><span class="sample" style="font-size:var(--text-small)">420 МБ</span><div><b>Вторичный текст</b><br><code>--text-small</code></div></li><li><span class="sample" style="font-size:var(--text-section)">420 МБ</span><div><b>Заголовок категории</b><br><code>--text-section</code></div></li><li><span class="sample" style="font-size:var(--text-title)">420 МБ</span><div><b>Заголовок экрана</b><br><code>--text-title</code></div></li><li><span class="sample" style="font-size:var(--text-figure)">420 МБ</span><div><b>Экономия на ПК</b><br><code>--text-figure</code></div></li><li><span class="sample" style="font-size:var(--text-figure-mobile)">420 МБ</span><div><b>Экономия на телефоне</b><br><code>--text-figure-mobile</code></div></li><li><span class="sample" style="font-size:var(--text-metric)">420 МБ</span><div><b>Прогноз и время на ПК</b><br><code>--text-metric</code></div></li><li><span class="sample" style="font-size:var(--text-metric-mobile)">420 МБ</span><div><b>Прогноз и время на телефоне</b><br><code>--text-metric-mobile</code></div></li><li><span class="sample" style="font-size:var(--text-reduction)">420 МБ</span><div><b>Уменьшение размера на кадре</b><br><code>--text-reduction</code></div></li></ul></section><section><h2>Межстрочный интервал</h2><ul><li><div><b>Читаемый текст</b><br><code>--leading-body</code></div></li><li><div><b>Заголовки и цифры</b><br><code>--leading-tight</code></div></li></ul></section><section><h2>Межбуквенный интервал</h2><ul><li><div><b>Заголовок</b><br><code>--tracking-title</code></div></li></ul></section><section><h2>Отступы и размеры</h2><ul><li><span class="sample size" style="width:var(--spacing-tight)"></span><div><b>Внутри метки</b><br><code>--spacing-tight</code></div></li><li><span class="sample size" style="width:var(--spacing-inline)"></span><div><b>Между связанными элементами</b><br><code>--spacing-inline</code></div></li><li><span class="sample size" style="width:var(--spacing-edge)"></span><div><b>Поля телефона</b><br><code>--spacing-edge</code></div></li><li><span class="sample size" style="width:var(--spacing-group)"></span><div><b>Между категориями</b><br><code>--spacing-group</code></div></li><li><span class="sample size" style="width:var(--spacing-page)"></span><div><b>Поля ПК</b><br><code>--spacing-page</code></div></li><li><span class="sample size" style="width:var(--spacing-target)"></span><div><b>Минимальная высота кнопки</b><br><code>--spacing-target</code></div></li><li><span class="sample size" style="width:var(--spacing-icon)"></span><div><b>Значок</b><br><code>--spacing-icon</code></div></li><li><span class="sample size" style="width:var(--spacing-badge)"></span><div><b>Высота метки</b><br><code>--spacing-badge</code></div></li><li><span class="sample size" style="width:var(--spacing-meter)"></span><div><b>Общий прогресс</b><br><code>--spacing-meter</code></div></li><li><span class="sample size" style="width:var(--spacing-file-meter)"></span><div><b>Прогресс на кадре</b><br><code>--spacing-file-meter</code></div></li></ul></section><section><h2>Скругления</h2><ul><li><span class="sample swatch" style="border-radius:var(--radius-panel);background:var(--color-saved)"></span><div><b>Сводка и просмотр</b><br><code>--radius-panel</code></div></li><li><span class="sample swatch" style="border-radius:var(--radius-media);background:var(--color-saved)"></span><div><b>Кадр</b><br><code>--radius-media</code></div></li><li><span class="sample swatch" style="border-radius:var(--radius-control);background:var(--color-saved)"></span><div><b>Кнопка</b><br><code>--radius-control</code></div></li><li><span class="sample swatch" style="border-radius:var(--radius-badge);background:var(--color-saved)"></span><div><b>Метка</b><br><code>--radius-badge</code></div></li><li><span class="sample swatch" style="border-radius:var(--radius-pill);background:var(--color-saved)"></span><div><b>Полоса прогресса</b><br><code>--radius-pill</code></div></li></ul></section><section><h2>Контейнеры</h2><ul><li><div><b>Экран</b><br><code>--container-screen</code></div></li><li><div><b>Панель просмотра</b><br><code>--container-inspector</code></div></li><li><div><b>Просмотр на телефоне</b><br><code>--container-dialog</code></div></li></ul></section>
+</body></html>

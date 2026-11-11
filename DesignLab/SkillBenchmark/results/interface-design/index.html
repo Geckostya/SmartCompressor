@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Очередь сжатия · SmartCompressor</title>
+<style>
+:root {
+  --paper:#f8f6ef; --stock:#eeeee3; --print:#fffdf6; --ink:#202c25; --caption:#49574e;
+  --notation:#5a685e; --muted:#6c756c; --emulsion:rgba(32,44,37,.15); --ghost:rgba(32,44,37,.08);
+  --glass:#1a3029; --glass-hover:#2a483e; --glass-line:#567066; --glass-note:#bdcfc2;
+  --lime:#d5edaa; --spruce:#315b40; --spruce-pale:#e3ebd8; --copper:#8a432c; --copper-pale:#f5e8db;
+  --control:#e8e9df; --control-line:rgba(32,44,37,.21); --focus:#407947; --cream:#f8f9ee;
+  --u:4px; --radius-small:8px; --radius-medium:16px; --radius-large:24px;
+  --display:Georgia,"Times New Roman",serif; --text:"Segoe UI",Roboto,Arial,sans-serif;
+  --code:Consolas,"Courier New",monospace; --ease:cubic-bezier(.23,1,.32,1);
+}
+*,*::before,*::after {box-sizing:border-box}
+html {scroll-behavior:smooth}
+body {margin:0;background:var(--paper);color:var(--ink);font:400 15px/1.5 var(--text);-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+button,a {font:inherit;color:inherit}
+button {cursor:pointer}
+button:disabled {cursor:default;color:var(--muted);background:var(--ghost)}
+button:focus-visible,a:focus-visible {outline:2px solid var(--focus);outline-offset:4px}
+button:active:not(:disabled),.jump:active {transform:scale(.98)}
+button,.jump {transition:transform 140ms var(--ease)}
+h1,h2,h3,p,dl,dd {margin:0}
+h1,h2,h3 {text-wrap:balance}
+p {text-wrap:pretty}
+svg {display:block}
+.defs,.sr-only {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.icon {width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.shell {width:min(1160px,100% - 64px);margin-inline:auto}
+.top {border-bottom:1px solid var(--emulsion)}
+.masthead {min-height:68px;display:flex;justify-content:space-between;align-items:center;gap:16px}
+.wordmark {display:flex;align-items:center;gap:12px;font-weight:700;letter-spacing:-.022em;font-size:18px}
+.logo {width:32px;height:32px;display:grid;place-items:center;border-radius:var(--radius-small);background:var(--glass);color:var(--lime)}
+.logo .icon {width:22px;height:22px}
+.demo {display:inline-flex;align-items:center;gap:8px;color:var(--caption);font-size:13px;font-weight:600}
+.demo::before {content:"";width:7px;height:7px;transform:rotate(45deg);border:1px solid var(--spruce)}
+main {padding-block:32px 24px}
+.heading {display:flex;justify-content:space-between;align-items:end;gap:20px;margin-bottom:24px}
+.heading h1 {font:400 clamp(34px,4.2vw,60px)/1.04 var(--display);letter-spacing:-.05em}
+.heading p {margin-top:8px;color:var(--caption);font-size:15px}
+.jump {display:inline-flex;align-items:center;min-height:44px;gap:8px;padding:8px 12px;color:var(--copper);border:1px solid var(--control-line);border-radius:var(--radius-small);text-decoration:none;font-weight:650;white-space:nowrap}
+.jump:hover {background:var(--copper-pale)}
+.jump[hidden] {display:none}
+.workbench {display:grid;grid-template-columns:minmax(0,2.15fr) minmax(280px,1fr);gap:16px;align-items:stretch}
+.active {background:var(--glass);color:var(--cream);border-radius:var(--radius-large);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);overflow:hidden;padding:12px;min-height:264px;gap:24px}
+.frame {overflow:hidden;position:relative;isolation:isolate;background:var(--stock);outline:1px solid rgb(0 0 0/.1);outline-offset:-1px}
+.frame svg.art {width:100%;height:100%;position:absolute;inset:0}
+.active-frame {min-height:224px;border-radius:12px;background:var(--glass-hover)}
+.frame-tag {display:inline-flex;align-items:center;gap:6px;background:var(--glass);color:var(--cream);position:absolute;left:12px;bottom:12px;padding:4px 8px;border-radius:4px;font:600 12px/1.4 var(--code);z-index:1}
+.frame-tag .icon {width:13px;height:13px}
+.active-body {min-width:0;padding:8px 12px 8px 0;display:flex;flex-direction:column;justify-content:center;align-items:start}
+.active-state {display:flex;gap:8px;align-items:center;color:var(--lime);font-weight:700;font-size:13px;margin-bottom:8px}
+.active-state::before {content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.active[data-paused="true"] .active-state::before {background:transparent;border:1px solid currentColor}
+.active-body h2 {font:400 clamp(25px,3vw,38px)/1.03 var(--display);letter-spacing:-.035em}
+.active-meta {margin-top:6px;color:var(--glass-note);font-size:13px}
+.active-progress {width:100%;margin-block:16px 12px}
+.progress-caption {display:flex;justify-content:space-between;align-items:center;gap:8px;color:var(--glass-note);font-size:13px;margin-bottom:4px}
+.progress-caption strong {font-family:var(--code);color:var(--lime);font-size:15px}
+progress {appearance:none;display:block;width:100%;height:8px;border:0;border-radius:2px;background:var(--glass-hover);color:var(--lime)}
+progress::-webkit-progress-bar {background:var(--glass-hover);border-radius:2px}
+progress::-webkit-progress-value {background:repeating-linear-gradient(90deg,transparent 0 9px,rgb(26 48 41/.28) 9px 10px),var(--lime);border-radius:2px}
+progress::-moz-progress-bar {background:var(--lime);border-radius:2px}
+.button {display:inline-flex;min-height:44px;align-items:center;justify-content:center;gap:8px;padding:8px 12px;border:1px solid var(--control-line);border-radius:var(--radius-small);background:transparent;font-size:13px;font-weight:650;text-align:center;line-height:1.25}
+.button:hover:not(:disabled) {background:var(--control)}
+.active .button {border-color:var(--glass-line);color:var(--cream)}
+.active .button:hover {background:var(--glass-hover)}
+.active .button:focus-visible {outline-color:var(--lime)}
+.active-empty {grid-template-columns:1fr;align-content:center;padding:24px 32px}
+.active-empty .active-body {max-width:470px}
+.active-empty p {margin-top:12px;color:var(--glass-note)}
+.results {border:1px solid var(--emulsion);border-radius:var(--radius-large);background:var(--stock);padding:16px 20px;display:flex;flex-direction:column;justify-content:center;min-width:0}
+.results h2 {display:flex;align-items:center;gap:8px;font-size:14px;font-weight:650;color:var(--caption)}
+.results h2 .icon {color:var(--spruce)}
+.savings {font:400 clamp(40px,4.8vw,63px)/1.05 var(--display);letter-spacing:-.055em;margin-top:4px}
+.savings span {font-size:.48em;letter-spacing:-.04em}
+.saved-copy {font-size:13px;color:var(--caption);margin-top:2px}
+.imprint {height:10px;display:flex;margin-block:12px;background:repeating-linear-gradient(135deg,transparent 0 4px,rgba(49,91,64,.19) 4px 5px),var(--spruce-pale);border-radius:2px;overflow:hidden}
+.imprint span {display:block;background:var(--spruce);height:100%;width:var(--payload)}
+.estimates {display:grid;gap:6px;border-top:1px solid var(--emulsion);padding-top:8px}
+.estimates div {display:flex;align-items:baseline;justify-content:space-between;gap:6px}
+.estimates dt {font-size:13px;color:var(--caption)}
+.estimates dd {font-size:14px;font-weight:700;white-space:nowrap}
+.queue {margin-top:28px;scroll-margin-top:12px}
+.queue-heading {display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
+.queue h2 {font:400 30px/1.06 var(--display);letter-spacing:-.038em}
+.filters {display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.filter {border:0;background:transparent;white-space:nowrap;color:var(--caption);gap:6px}
+.filter[aria-pressed="true"] {background:var(--control);color:var(--ink)}
+.filter span {font-family:var(--code);font-weight:600;font-size:12px;color:var(--notation)}
+.file-list {list-style:none;padding:0;margin:0;border-top:1px solid var(--emulsion)}
+.file-row {display:grid;grid-template-columns:minmax(230px,1.2fr) minmax(244px,1fr) minmax(116px,.56fr);align-items:center;gap:16px;padding:12px 0;border-bottom:1px solid var(--emulsion)}
+.file-identity {display:grid;grid-template-columns:80px minmax(0,1fr);align-items:center;gap:12px;min-width:0}
+.file-frame {width:80px;height:56px;border-radius:var(--radius-small)}
+.file-frame .frame-tag {padding:2px 4px;left:4px;bottom:4px;border-radius:3px}
+.file-frame .frame-tag .icon {width:11px;height:11px}
+.file-row h3 {font-size:16px;line-height:1.2;font-weight:650}
+.file-meta {display:flex;align-items:center;gap:6px;color:var(--notation);font-size:13px;margin-top:4px;flex-wrap:wrap}
+.file-meta .middot {color:var(--muted)}
+.state {display:flex;align-items:center;gap:8px;font-weight:650;font-size:14px;line-height:1.25}
+.state.saved {color:var(--spruce)}
+.state.blocked {color:var(--copper)}
+.state.pending {color:var(--spruce)}
+.state.queued {color:var(--caption)}
+.state-note {color:var(--notation);font-size:13px;margin:4px 0 0 26px;line-height:1.35}
+.state-note:empty {display:none}
+.row-end {justify-self:end;display:flex;align-items:center;gap:12px}
+.row-end .emphasis {color:var(--spruce);background:var(--spruce-pale);border-color:transparent}
+.row-end .emphasis:hover:not(:disabled) {background:var(--control)}
+.delta {width:112px;text-align:right;color:var(--spruce);font-weight:700;font-size:14px}
+.delta .imprint {margin:4px 0 0;height:5px}
+.empty {padding:28px 0;border-bottom:1px solid var(--emulsion);color:var(--caption)}
+.endnote {margin-top:16px;display:flex;align-items:flex-start;gap:8px;color:var(--notation);font-size:13px}
+.endnote .icon {margin-top:1px}
+dialog {width:min(432px,100% - 32px);padding:24px;border:1px solid var(--emulsion);border-radius:var(--radius-large);color:var(--ink);background:var(--print)}
+dialog[open] {animation:enter 190ms var(--ease) both}
+@keyframes enter {from {opacity:0;transform:translateY(4px) scale(.98)}}
+dialog::backdrop {background:rgb(26 48 41/.42)}
+dialog h2 {font:400 28px/1.1 var(--display);letter-spacing:-.03em}
+dialog p {margin-top:12px;color:var(--caption)}
+.dialog-buttons {display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:20px}
+.dialog-buttons .confirm {background:var(--glass);color:var(--cream);border-color:var(--glass)}
+.dialog-buttons .confirm:hover:not(:disabled) {background:var(--glass-hover)}
+@media (max-width:900px) {
+  .shell {width:calc(100% - 40px)}
+  .active {gap:16px}
+  .active-body {padding-right:4px}
+  .results {padding-inline:16px}
+  .file-row {grid-template-columns:minmax(190px,1fr) minmax(0,.92fr) 112px;gap:12px}
+}
+@media (max-width:700px) {
+  .workbench {grid-template-columns:1fr;gap:12px}
+  .active {min-height:220px}
+  .active-frame {min-height:196px}
+  .results {display:grid;grid-template-columns:1fr 1.2fr;column-gap:16px;align-items:center}
+  .results h2,.savings,.saved-copy,.results .imprint {grid-column:1}
+  .results .imprint {margin-block:8px 0}
+  .estimates {grid-column:2;grid-row:1/5;border-top:0;border-left:1px solid var(--emulsion);padding:0 0 0 16px}
+  .estimates div {display:grid;gap:0}
+  .heading {align-items:start;flex-direction:column;gap:12px}
+  .queue-heading {align-items:start;flex-direction:column;gap:6px}
+}
+@media (max-width:520px) {
+  .shell {width:calc(100% - 32px)}
+  main {padding-top:20px}
+  .masthead {min-height:56px}
+  .wordmark {font-size:16px;gap:8px}
+  .logo {width:28px;height:28px}
+  .demo {font-size:12px;gap:6px}
+  .heading {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;margin-bottom:12px;gap:0 4px}
+  .heading > div {display:contents}
+  .heading h1 {grid-column:1/-1}
+  .heading p {margin-top:0;font-size:13px}
+  .jump {padding-inline:0;border-color:transparent;font-size:13px}
+  .jump .icon {width:15px;height:15px}
+  .jump:hover {background:transparent;text-decoration:underline}
+  .active {grid-template-columns:1fr;gap:12px}
+  .active-frame {min-height:0;aspect-ratio:2.32}
+  .active-body {padding:0 4px 4px}
+  .active-progress {margin-block:12px}
+  .active-empty {min-height:156px}
+  .results {grid-template-columns:1fr 1.02fr;gap:0 12px;padding:12px 16px}
+  .estimates {padding-left:12px}
+  .savings {font-size:42px}
+  .queue {margin-top:24px}
+  .queue-heading {margin-bottom:4px}
+  .queue h2 {font-size:26px}
+  .filters {gap:2px}
+  .filter {padding-inline:8px;font-size:12px}
+  .file-row {grid-template-columns:minmax(0,1fr) auto;gap:8px;position:relative}
+  .file-identity {grid-column:1/-1;grid-template-columns:68px minmax(0,1fr);gap:10px}
+  .file-frame {width:68px;height:48px}
+  .file-status {grid-column:1;grid-row:2}
+  .row-end {grid-column:2;grid-row:2}
+  .row-end .button {padding-inline:8px}
+  .delta {width:80px}
+  .state-note {margin-left:0}
+}
+@media (prefers-reduced-motion:reduce) {
+  *,*::before,*::after {scroll-behavior:auto!important;animation:none!important;transition:none!important}
+  button:active:not(:disabled),.jump:active {transform:none}
+}
+</style>
+</head>
+<body>
+<svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+ <defs>
+  <linearGradient id="lake-sky" x2="0" y2="1"><stop stop-color="#516f91"/><stop offset="1" stop-color="#ecd1ab"/></linearGradient>
+  <linearGradient id="lake-water" x2="0" y2="1"><stop stop-color="#9a9b9b"/><stop offset="1" stop-color="#3d6375"/></linearGradient>
+  <linearGradient id="coast-water" x2=".6" y2="1"><stop stop-color="#183f59"/><stop offset="1" stop-color="#5ca099"/></linearGradient>
+  <linearGradient id="tram-wall" x2="0" y2="1"><stop stop-color="#cfb48c"/><stop offset="1" stop-color="#877e6c"/></linearGradient>
+  <linearGradient id="train-sky" x2="0" y2="1"><stop stop-color="#483e66"/><stop offset="1" stop-color="#edae87"/></linearGradient>
+  <filter id="grain"><feTurbulence baseFrequency=".84" numOctaves="3" seed="7" stitchTiles="stitch"/></filter>
+ </defs>
+ <symbol id="i-brand" viewBox="0 0 24 24"><path d="M3 8V4h4m10 0h4v4m0 8v4h-4M7 20H3v-4M6 12h12m-8-3 3 3-3 3m4-6-3 3 3 3"/></symbol>
+ <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M12 4v15m-5-5 5 5 5-5"/></symbol>
+ <symbol id="i-play" viewBox="0 0 24 24"><path d="M9 5l11 7-11 7Z" fill="currentColor" stroke="none"/></symbol>
+ <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14m6-14v14" stroke-width="2.2"/></symbol>
+ <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.2 2.2 4.8-4.8"/></symbol>
+ <symbol id="i-wait" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+ <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v4.5m0 3.5h.01"/></symbol>
+ <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></symbol>
+ <symbol id="i-sheet" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 12h8m-4-4v8"/></symbol>
+ <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5m0-8h.01"/></symbol>
+ <symbol id="media-lake" viewBox="0 0 420 280">
+  <path fill="url(#lake-sky)" d="M0 0h420v171H0z"/><circle cx="321" cy="70" r="20" fill="#ffe0a5" opacity=".88"/>
+  <path fill="#9b9296" d="m0 132 49-39 30 15 63-48 42 37 41-18 59 41 23-8 57 12 56-19v63H0Z"/>
+  <path fill="#687887" d="m0 143 70-39 29 7 43-51 44 41 23-4 28 19 52 28 27-10 104 17v27H0Z"/>
+  <path fill="#d6cac6" d="m121 85 21-25 26 24-14-3-10 7-7-9Z" opacity=".72"/>
+  <path fill="#3b555d" d="m0 144 47-12 23 8 52-6 48 20 48 8 31-7 67 2 30-12 74-7v42H0Z"/>
+  <path fill="url(#lake-water)" d="M0 168h420v112H0z"/>
+  <path fill="none" stroke="#e6c8ad" stroke-linecap="round" opacity=".49" d="M268 177h80m-57 9h80m-106 12h113m-91 13h46m-33 18h69m-102-10h60m-39 27h107M104 191h61m-39 10h92m-51 20h66m-114 18h104"/>
+  <path fill="#203f47" d="m0 164 30 3 22 14 44 11 14 8-36 4-25 13L0 215zm420-13-45 9-30 12 75 1Z"/>
+  <g fill="#152f34"><path d="m15 112-8 25h4L1 161h8l-9 22h29l-8-22h6l-8-24h4Zm25 19-7 23h4l-9 25h24l-8-25h4Zm24 24-8 25h17Z"/><path d="m420 115-12 28h5l-12 24h19Z"/></g>
+  <path fill="#202d31" d="M213 208c15 3 28 3 42 0l-8 5h-28Z"/><path d="m232 203 14 11" stroke="#252f2d" stroke-width="2"/><circle cx="235" cy="202" r="3" fill="#a44f36"/>
+  <path d="M0 0h420v280H0z" filter="url(#grain)" opacity=".14" style="mix-blend-mode:multiply"/>
+ </symbol>
+ <symbol id="media-tram" viewBox="0 0 420 280">
+  <path fill="url(#tram-wall)" d="M0 0h420v280H0z"/><path fill="#e3c6a0" d="M0 0h110v229H0zm296 0h124v228H296Z"/><path fill="#9c947c" d="M108 0h10v228h-10zm270 0h11v230h-11Z"/><path fill="#6c7066" d="M0 217h420v63H0z"/><path d="m100 280 75-68m86 0 39 68M3 53l417-34M0 84l420-65" fill="none" stroke="#403e36" stroke-width="3"/>
+  <g fill="#6b6657"><path d="M12 36h31v56H12zm52 0h25v56H64zm259-10h32v62h-32zm74 14h16v54h-16zM13 111h31v74H13zm52 0h25v74H65zm258 1h32v79h-32z"/></g>
+  <path fill="#7f3e28" d="M93 101 155 79h115c21 1 39 15 40 32l11 104-21 18H93Z"/><path fill="#ba6637" d="M93 118h213l10 84H93Z"/>
+  <path fill="#e7c89b" d="M92 101h216v57H92z"/><g fill="#425a55"><path d="M103 110h37v36h-37zm44 0h38v36h-38zm45 0h40v36h-40zm47 0h57v36h-57z"/></g><path fill="#ce9470" d="M98 178h211v7H98z"/><path d="M251 164h36" stroke="#f0cda4" stroke-width="3"/><circle cx="285" cy="196" r="7" fill="#f8daa2"/><circle cx="115" cy="196" r="5" fill="#f8daa2"/>
+  <path d="M0 0h420v280H0z" filter="url(#grain)" opacity=".16" style="mix-blend-mode:multiply"/>
+ </symbol>
+ <symbol id="media-coast" viewBox="0 0 420 280">
+  <path fill="#bad0c4" d="M0 0h420v280H0z"/><path fill="#e2c4a1" d="M0 60h420v62H0Z"/><path fill="url(#coast-water)" d="M0 99h420v181H0Z"/>
+  <path fill="#a57257" d="M0 70 79 72l55 51 44 15 39 44 51 36 36 62H0Z"/><path fill="#cc9871" d="M0 68 79 72l55 51 44 15 39 44 51 36-97-31-48-45-42-2L0 105Z"/>
+  <path fill="#744d44" d="m0 117 57 14 18 39 53 9 43 36 51 65H0Z"/><path fill="#b98260" d="m0 190 42 2 34 25 34 7 51 56H0Z"/>
+  <path fill="none" stroke="#dcddd2" stroke-width="3" opacity=".75" d="m123 152 58 22 36 34 64 32 24 39m-71-101 50 20 66 44 23 37m-116-130 55 22 67 31"/><path d="M297 132h68m-30 26h53m-13 55h41" stroke="#c1d2c6" opacity=".65"/>
+  <path d="M0 0h420v280H0z" filter="url(#grain)" opacity=".16" style="mix-blend-mode:multiply"/>
+ </symbol>
+ <symbol id="media-coffee" viewBox="0 0 420 280">
+  <path fill="#bb9b75" d="M0 0h420v280H0z"/><path fill="#e6cc9f" d="M32 0h226l126 280H106z"/><path fill="#ddbd8e" d="M0 205 330 0h49L25 280H0Z"/><path fill="#c3ad89" d="M280 0h140v83l-52 18Z"/><path fill="#dbc39e" d="m310 137 110-35v170l-102 8Z"/><path fill="#a78a6b" d="m328 157 78-25m-74 38 71-24m-68 38 75-27m-71 40 75-26m-71 38 70-22" fill="none" stroke="#a78a6b" stroke-width="3"/>
+  <ellipse cx="177" cy="183" rx="112" ry="63" fill="#986e4e" opacity=".42"/><ellipse cx="165" cy="170" rx="100" ry="62" fill="#c8c7b7"/><ellipse cx="165" cy="161" rx="93" ry="56" fill="#e1deca"/><ellipse cx="165" cy="157" rx="76" ry="45" fill="#d1ccba"/>
+  <path d="M212 132c52-12 58 36 11 39" fill="none" stroke="#e5e3d1" stroke-width="13"/><path fill="#bcbda9" d="M98 122h131l-12 43c-13 40-99 35-109 0Z"/><ellipse cx="163" cy="122" rx="66" ry="42" fill="#eae5cc"/><ellipse cx="163" cy="123" rx="55" ry="32" fill="#a5683e"/><path d="M164 144c-1-9-42-22-23-34 8-5 17-3 24 5 8-8 21-10 27-4 13 15-26 25-28 33Z" fill="#ead1a8"/>
+  <path d="M0 0h420v280H0z" filter="url(#grain)" opacity=".13" style="mix-blend-mode:multiply"/>
+ </symbol>
+ <symbol id="media-train" viewBox="0 0 420 280">
+  <path fill="url(#train-sky)" d="M0 0h420v280H0z"/><path fill="#604857" d="m0 148 67-36 70 17 43-18 61 27 40-20 64 14 75-28v176H0Z"/>
+  <path fill="#3e4150" d="M0 193 420 150v130H0Z"/><path fill="#91827c" d="m0 241 420-71v13L0 277Z"/><path fill="#222b3b" d="m0 52 352 94v63L0 267Z"/><path fill="#555768" d="m0 80 338 75v38L0 225Z"/><path fill="#d7ad7c" d="m0 106 77 13v49l-77 4zm93 16 63 14v29l-63 3zm79 16 49 11v13l-49 2zm62 14 38 8v2l-38 2Z"/><path d="m0 201 350-18" stroke="#bc7771" stroke-width="5"/><path d="M379 105v113m-12-106h31" stroke="#3b3441" stroke-width="4"/>
+  <path d="M0 0h420v280H0z" filter="url(#grain)" opacity=".18" style="mix-blend-mode:multiply"/>
+ </symbol>
+ <symbol id="media-river" viewBox="0 0 420 280">
+  <path fill="#b3bec1" d="M0 0h420v280H0z"/><path fill="#e5d2b1" d="M0 64h420v88H0Z"/><path fill="#a09e91" d="M0 112h31V79h30v34h38V95h20v26h54V92h39v40h27v-18h53v24h128v30H0Z"/><path fill="#59808a" d="M0 148h420v132H0Z"/><path fill="#78999a" d="m0 177 420-17v32L0 223Z"/><path fill="#73645c" d="M0 151 319 137v21L0 190Z"/><path d="M0 153q33-32 68-4 25-28 54-4 26-22 52-2 22-19 45-2 20-14 40-2 20-12 39-1" fill="none" stroke="#b4a991" stroke-width="5"/><path fill="#b9a18a" d="M420 175 258 237l-43 43h205Z"/><path fill="#e1c39b" d="M420 198 277 251l-28 29h171Z"/><path d="M415 177v56m-43-38v55m-47-39v54" stroke="#5a584d" stroke-width="4"/><path d="m420 181-103 40" stroke="#5a584d" stroke-width="4"/>
+  <path d="M0 0h420v280H0z" filter="url(#grain)" opacity=".14" style="mix-blend-mode:multiply"/>
+ </symbol>
+ <symbol id="media-cat" viewBox="0 0 420 280">
+  <path fill="#747d6c" d="M0 0h420v280H0z"/><path fill="#a0a48a" d="M0 183 420 104v176H0Z"/><g stroke="#c1bf9d" opacity=".8" stroke-width="4"><path d="m0 210 420-74M0 236l420-76M0 264l420-78M35 280l385-66M191 280l229-41"/><path d="m36 178 80 102m-17-117 98 117m-34-130 122 130m-56-144 141 144m-75-159 125 124"/></g>
+  <ellipse cx="227" cy="194" rx="137" ry="65" fill="#545a4d" opacity=".4"/><path d="M133 203c-75 43-94-54-20-55" fill="none" stroke="#a15838" stroke-width="25" stroke-linecap="round"/><ellipse cx="227" cy="172" rx="121" ry="67" fill="#bb7648"/><path fill="#d69861" d="M242 112c53 13 82 40 82 70-1 26-28 52-87 54-43-6-65-32-63-53 3-26 32-59 68-71Z"/>
+  <path fill="#bd794a" d="m222 163 1-81 48 30 41-25 5 71c8 32-6 53-47 55-36 0-57-21-48-50Z"/><path fill="#d99c79" d="m233 101 2 32 22-11zm56 21 17 10-1-29z"/><path fill="#ead0a3" d="M233 175c23-5 37 7 42 13 6-8 21-16 34-14-5 27-22 35-39 35-24-1-36-13-37-34Z"/><path d="M237 161q10 9 21 0m24 0q10 9 21 0m-42-28 9 12 8-12" fill="none" stroke="#754631" stroke-width="4" stroke-linecap="round"/><path fill="#985744" d="m264 179 13-1-7 8Z"/>
+  <path d="M0 0h420v280H0z" filter="url(#grain)" opacity=".15" style="mix-blend-mode:multiply"/>
+ </symbol>
+</svg>
+<header class="top"><div class="shell masthead">
+  <div class="wordmark"><span class="logo"><svg class="icon" aria-hidden="true"><use href="#i-brand"/></svg></span>SmartCompressor</div>
+  <span class="demo">Демонстрация</span>
+</div></header>
+<main class="shell">
+  <div class="heading">
+    <div><h1>Очередь сжатия</h1><p id="batch-count"></p></div>
+    <a class="jump" href="#queue" id="jump"></a>
+  </div>
+  <div class="workbench">
+    <section class="active" id="active" aria-label="Текущее сжатие"></section>
+    <section class="results" aria-labelledby="results-title">
+      <h2 id="results-title"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Уже сэкономлено</h2>
+      <p class="savings" id="savings"></p><p class="saved-copy" id="saved-copy"></p>
+      <div class="imprint" id="total-imprint" aria-hidden="true"><span></span></div>
+      <dl class="estimates"><div><dt>Ещё можно сэкономить</dt><dd id="potential"></dd></div><div><dt id="eta-label">Осталось сжимать</dt><dd id="eta"></dd></div></dl>
+    </section>
+  </div>
+  <section class="queue" id="queue" aria-labelledby="queue-title" tabindex="-1">
+    <div class="queue-heading"><h2 id="queue-title">Другие файлы</h2>
+      <div class="filters" role="group" aria-label="Показать файлы" id="filters">
+        <button class="button filter" type="button" data-filter="all" aria-pressed="true">Все <span></span></button>
+        <button class="button filter" type="button" data-filter="action" aria-pressed="false">Нужно действие <span></span></button>
+        <button class="button filter" type="button" data-filter="saved" aria-pressed="false">Сохранены <span></span></button>
+      </div>
+    </div>
+    <ul class="file-list" id="file-list"></ul><p id="empty" class="empty" hidden></p>
+    <p class="endnote"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>Все файлы и расчёты показаны для примера. Действия меняют только эту демонстрацию.</p>
+  </section>
+</main>
+<dialog id="decision" aria-labelledby="decision-title" aria-describedby="decision-copy">
+  <h2 id="decision-title"></h2><p id="decision-copy"></p>
+  <form method="dialog" class="dialog-buttons"><button class="button" value="cancel" autofocus>Отмена</button><button class="button confirm" id="decision-confirm" value="confirm"></button></form>
+</dialog>
+<p class="sr-only" id="announcement" role="status"></p>
+<script>
+const files = [
+  { id:'lake', name:'Вечер у озера', type:'Видео', time:'00:34', before:184, after:68, length:52, left:20, status:'active' },
+  { id:'tram', name:'Старый трамвай', type:'Видео', time:'00:19', before:96, after:34, length:42, status:'pending' },
+  { id:'coast', name:'Прогулка у моря', type:'Видео', time:'01:06', before:312, after:118, length:128, status:'blocked' },
+  { id:'coffee', name:'Кофе у окна', type:'Фото', before:14, after:5, length:14, status:'queued' },
+  { id:'train', name:'Вечерний поезд', type:'Видео', time:'00:28', before:128, after:54, length:80, status:'queued' },
+  { id:'river', name:'На набережной', type:'Видео', time:'00:42', before:146, after:52, length:64, status:'saved' },
+  { id:'cat', name:'Рыжий на пледе', type:'Фото', before:12, after:4, length:12, status:'saved' }
+];
+const byId = id => document.getElementById(id);
+const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const activePanel = byId('active');
+const list = byId('file-list');
+const filters = byId('filters');
+const dialog = byId('decision');
+const reduction = file => file.before - file.after;
+const size = mb => `${mb} МБ`;
+const sizePair = file => `${file.before} → ${size(file.after)}`;
+const sum = (items, value) => items.reduce((total, item) => total + value(item), 0);
+const orderedStates = ['pending','blocked','queued','saved'];
+const queued = files.filter(file => file.status === 'queued');
+const statusText = {
+  pending: { icon:'save', label:'Копия ждёт сохранения', note:file => `Размер ${sizePair(file)}` },
+  blocked: { icon:'alert', label:'Сжатие заблокировано', note:() => 'Нужно ещё 180 МБ свободного места' },
+  queued: { icon:'wait', label:'Ждёт в очереди', note:() => '' },
+  saved: { icon:'check', label:'Копия сохранена', note:file => `Размер ${sizePair(file)}` }
+};
+let filter = 'all';
+let paused = false;
+let decisionFile;
+
+const matches = (file, key) => key === 'all' || (key === 'action'
+  ? file.status === 'pending' || file.status === 'blocked'
+  : file.status === 'saved');
+const count = (number, one, few, many) => {
+  const mod = number % 10;
+  const teen = number % 100 >= 11 && number % 100 <= 14;
+  return `${number} ${!teen && mod === 1 ? one : !teen && mod >= 2 && mod <= 4 ? few : many}`;
+};
+const duration = seconds => {
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return [minutes ? `${minutes} мин` : '', remainder ? `${remainder} с` : ''].filter(Boolean).join(' ');
+};
+const percent = file => Math.round(100 * (file.length - file.left) / file.length);
+const film = (file, hero = false) => `<div class="frame ${hero ? 'active-frame' : 'file-frame'}" aria-hidden="true">
+  <svg class="art" viewBox="0 0 420 280" preserveAspectRatio="xMidYMid slice"><use href="#media-${file.id}"/></svg>
+  ${file.time ? `<span class="frame-tag">${icon('play')}${hero ? file.time : ''}</span>` : ''}
+</div>`;
+
+function renderActive() {
+  const file = files.find(item => item.status === 'active');
+  activePanel.classList.toggle('active-empty', !file);
+  activePanel.dataset.paused = paused;
+  if (!file) {
+    const blocked = files.some(item => item.status === 'blocked');
+    activePanel.innerHTML = `<div class="active-body"><h2>${blocked ? 'Нет активного сжатия' : 'Сжатие завершено'}</h2><p>${files.some(item => matches(item, 'action')) ? 'Проверьте файлы, которые требуют действия.' : 'Все копии в этой очереди сохранены.'}</p></div>`;
+    return;
+  }
+  activePanel.innerHTML = `${film(file, true)}<div class="active-body">
+    <p class="active-state" id="active-state">${paused ? 'Сжатие на паузе' : 'Сжимается сейчас'}</p>
+    <h2>${file.name}</h2><p class="active-meta">${file.type}${file.time ? ` · ${file.time}` : ''} · ${file.before} → ≈${size(file.after)}</p>
+    <div class="active-progress"><div class="progress-caption"><span>Ход сжатия</span><strong id="active-percent">${percent(file)}%</strong></div>
+      <progress id="file-progress" value="${percent(file)}" max="100" aria-label="Ход сжатия: ${file.name}"></progress></div>
+    <button class="button" id="pause" type="button">${icon(paused ? 'play' : 'pause')}${paused ? 'Продолжить' : 'Приостановить'}</button>
+  </div>`;
+  byId('pause').addEventListener('click', () => {
+    paused = !paused;
+    activePanel.dataset.paused = paused;
+    byId('active-state').textContent = paused ? 'Сжатие на паузе' : 'Сжимается сейчас';
+    byId('pause').innerHTML = `${icon(paused ? 'play' : 'pause')}${paused ? 'Продолжить' : 'Приостановить'}`;
+    renderTotals();
+    announce(paused ? 'Сжатие приостановлено.' : 'Сжатие продолжено.');
+  });
+}
+
+function renderTotals() {
+  const saved = files.filter(file => file.status === 'saved');
+  const unfinished = files.filter(file => ['active','queued','pending'].includes(file.status));
+  const original = sum(saved, file => file.before);
+  const remaining = sum(unfinished, file => file.status === 'active' ? file.left : file.status === 'queued' ? file.length : 0);
+  const actions = files.filter(file => matches(file, 'action')).length;
+  byId('savings').innerHTML = `${sum(saved, reduction)} <span>МБ</span>`;
+  byId('saved-copy').textContent = count(saved.length, 'сохранённая копия', 'сохранённые копии', 'сохранённых копий');
+  byId('total-imprint').style.setProperty('--payload', `${original ? 100 * sum(saved, file => file.after) / original : 0}%`);
+  byId('potential').textContent = unfinished.length ? `≈ ${size(sum(unfinished, reduction))}` : '0 МБ';
+  byId('eta-label').textContent = paused ? 'Сжатие на паузе' : 'Осталось сжимать';
+  byId('eta').textContent = remaining ? `≈ ${duration(remaining)}` : '0 с';
+  byId('eta').setAttribute('title', 'Время сжатия без заблокированных файлов и ожидания сохранения');
+  byId('potential').setAttribute('title', 'Экономия после сохранения копий без учёта заблокированных файлов');
+  const jump = byId('jump');
+  jump.hidden = !actions;
+  jump.innerHTML = `Нужно действие · ${actions}${icon('arrow')}`;
+}
+
+function renderList() {
+  const focusedFile = document.activeElement.dataset.file;
+  const other = orderedStates.flatMap(status => status === 'queued' ? queued : files.filter(file => file.status === status));
+  const visible = other.filter(file => matches(file, filter));
+  for (const button of filters.querySelectorAll('button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
+    button.querySelector('span').textContent = other.filter(file => matches(file, button.dataset.filter)).length;
+  }
+  list.innerHTML = visible.map(file => {
+    const state = statusText[file.status];
+    const action = file.status === 'pending' ? 'Подтвердить' : file.status === 'blocked' ? 'Что делать' : '';
+    const end = action
+      ? `<button type="button" class="button ${file.status === 'pending' ? 'emphasis' : ''}" data-file="${file.id}" aria-label="${action}: ${file.name}">${action}</button>`
+      : file.status === 'saved' ? `<div class="delta" aria-label="Сэкономлено ${size(reduction(file))}">−${size(reduction(file))}<div class="imprint" style="--payload:${100 * file.after / file.before}%" aria-hidden="true"><span></span></div></div>` : '';
+    return `<li class="file-row"><div class="file-identity">${film(file)}<div><h3>${file.name}</h3>
+        <p class="file-meta">${file.type}<span class="middot">·</span>${size(file.before)}${file.time ? `<span class="middot">·</span>${file.time}` : ''}</p></div></div>
+      <div class="file-status"><p class="state ${file.status}">${icon(state.icon)}${state.label}</p><p class="state-note">${state.note(file)}</p></div>
+      ${end ? `<div class="row-end">${end}</div>` : ''}</li>`;
+  }).join('');
+  const empty = byId('empty');
+  empty.hidden = !!visible.length;
+  empty.textContent = filter === 'action' ? 'Сейчас ни один файл не требует действия.' : filter === 'saved' ? 'В очереди пока нет сохранённых копий.' : 'Других файлов в очереди нет.';
+  if (focusedFile) list.querySelector(`[data-file="${focusedFile}"]`)?.focus({preventScroll:true});
+}
+
+function announce(message) {
+  byId('announcement').textContent = message;
+}
+
+function startNext() {
+  if (files.some(file => file.status === 'active')) return false;
+  const next = queued.shift();
+  if (!next) return false;
+  next.status = 'active';
+  next.left = next.length;
+  return true;
+}
+
+filters.addEventListener('click', event => {
+  const button = event.target.closest('[data-filter]');
+  if (!button) return;
+  filter = button.dataset.filter;
+  renderList();
+  announce(count(list.children.length, 'файл показан', 'файла показано', 'файлов показано'));
+});
+
+byId('jump').addEventListener('click', () => {
+  filter = 'action';
+  renderList();
+  byId('queue').focus({preventScroll:true});
+});
+
+list.addEventListener('click', event => {
+  const button = event.target.closest('[data-file]');
+  if (!button) return;
+  decisionFile = files.find(file => file.id === button.dataset.file);
+  const blocked = decisionFile.status === 'blocked';
+  byId('decision-title').textContent = blocked ? 'Освободите место' : 'Подтвердите сохранение';
+  byId('decision-copy').textContent = blocked
+    ? `Для файла «${decisionFile.name}» нужно ещё 180 МБ. После освобождения места файл можно снова поставить в очередь. В демо можно сразу показать этот шаг.`
+    : `Сжатая копия «${decisionFile.name}» занимает ${size(decisionFile.after)}. Подтверждение добавит ${size(reduction(decisionFile))} к экономии в этой демонстрации.`;
+  byId('decision-confirm').textContent = blocked ? 'Повторить в демо' : 'Подтвердить в демо';
+  dialog.returnValue = '';
+  dialog.showModal();
+});
+
+dialog.addEventListener('close', () => {
+  if (dialog.returnValue !== 'confirm' || !decisionFile) {
+    renderList();
+    return;
+  }
+  const blocked = decisionFile.status === 'blocked';
+  decisionFile.status = blocked ? 'queued' : 'saved';
+  if (blocked) queued.push(decisionFile);
+  if (startNext()) renderActive();
+  renderTotals();
+  renderList();
+  (list.querySelector('button') || filters.querySelector('[aria-pressed="true"]')).focus({preventScroll:true});
+  announce(blocked ? `Файл «${decisionFile.name}» снова в очереди.` : `Копия «${decisionFile.name}» отмечена как сохранённая.`);
+});
+
+byId('batch-count').textContent = `${count(files.length, 'файл', 'файла', 'файлов')} в подборке`;
+renderActive();
+renderTotals();
+renderList();
+setInterval(() => {
+  const file = files.find(item => item.status === 'active');
+  if (paused || !file) return;
+  file.left -= 1;
+  if (file.left > 0) {
+    byId('file-progress').value = percent(file);
+    byId('active-percent').textContent = `${percent(file)}%`;
+  } else {
+    const focused = document.activeElement === byId('pause');
+    file.status = 'pending';
+    startNext();
+    renderActive();
+    if (!dialog.open) renderList();
+    if (focused) (byId('pause') || filters.querySelector('[aria-pressed="true"]')).focus({preventScroll:true});
+    announce(`Сжатие «${file.name}» завершено. Копия ждёт подтверждения.`);
+  }
+  renderTotals();
+}, 1000);
+</script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+{
+  "offline": true,
+  "externalRequests": [],
+  "pageErrors": [],
+  "samples": [
+    {
+      "width": 360,
+      "overflow": false,
+      "brokenImages": 0,
+      "rows": 6
+    },
+    {
+      "width": 412,
+      "overflow": false,
+      "brokenImages": 0,
+      "rows": 6
+    },
+    {
+      "width": 1280,
+      "overflow": false,
+      "brokenImages": 0,
+      "rows": 6
+    }
+  ],
+  "interactionChecks": [
+    "keyboard pause and resume",
+    "attention filter",
+    "blocked file recovery"
+  ]
+}

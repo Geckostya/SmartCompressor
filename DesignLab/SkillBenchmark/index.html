@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SmartCompressor · Сравнение скиллов</title>
+<style>
+*{box-sizing:border-box}
+:root{color:#1a2223;background:#f4f3ef;font:16px/1.55 system-ui,sans-serif}
+body{margin:0}
+main{max-width:1250px;margin:auto;padding:clamp(20px,5vw,70px)}
+header{max-width:68ch;margin-bottom:36px}
+h1{font-size:clamp(30px,5vw,56px);line-height:1.05;letter-spacing:-.045em;margin:0 0 18px}
+h2{font-size:clamp(18px,2.2vw,27px);line-height:1.2;letter-spacing:-.025em;margin:0;overflow-wrap:anywhere}
+header p,.caption{color:#4b5555}
+header a{color:#065c54;text-underline-offset:3px}
+article{border-top:1px solid #bdc4bf;padding:22px 0 36px}
+.heading{display:flex;gap:14px;justify-content:space-between;align-items:baseline}
+.mark{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;text-align:right}
+.mark strong,.rank{font-variant-numeric:tabular-nums}
+.rank{color:#52605a}
+.pass,.review{font-size:13px;border-radius:20px;padding:2px 8px;white-space:nowrap}
+.pass{background:#ddede4;color:#124635}
+.review{background:#f3e7d8;color:#63370c}
+.views{display:grid;grid-template-columns:minmax(0,1fr) minmax(96px,.31fr);gap:12px;align-items:start;margin:18px 0}
+.capture{display:block;color:inherit;text-underline-offset:3px}
+.capture img{width:100%;aspect-ratio:var(--ratio);object-fit:cover;object-position:top;display:block;border:1px solid #c3c8c4;border-radius:7px;background:#e2e4e0}
+.capture span{display:block;font-size:13px;margin-top:4px}
+.desktop{--ratio:1280/900}
+.phone{--ratio:412/860}
+.prototype{display:inline-block;padding:6px 0;color:#065c54;text-underline-offset:4px;font-weight:650}
+a:focus-visible{outline:3px solid #06766b;outline-offset:4px}
+@media(max-width:520px){.heading{align-items:start}.mark{gap:4px}.views{gap:7px}}
+</style>
+<main>
+<header>
+  <h1>Десять подходов к очереди SmartCompressor</h1>
+  <p>Первый результат каждого агента после самостоятельной проверки. Один функциональный бриф, без исходных макетов. Нажатие на снимок открывает весь экран.</p>
+  <p><a href="README.md">Баллы и проверка</a> · <a href="SKILLS.md">Отбор и версии</a> · <a href="BRIEF.md">Бриф</a> · <a href="LAUNCH.md">Промпт запуска</a></p>
+</header>
+
+    <article id="taste-skill">
+      <div class="heading">
+        <h2><span class="rank">1.</span> design-taste-frontend</h2>
+        <div class="mark"><strong>93/100</strong><span class="pass">Прошёл порог</span></div>
+      </div>
+      <p class="caption">Самая удачная панель деталей на ПК. Список остаётся компактным, выбранный файл получает крупное фото, размеры и прогресс. На телефоне детали открываются по нажатию, а кнопки для действий выглядят как ссылки.</p>
+      <div class="views">
+        <a href="review/taste-skill/1280.png" class="capture desktop"><img loading="lazy" src="review/taste-skill/1280.png" alt="design-taste-frontend, вид при ширине 1280 пикселей"><span>ПК · 1280 px</span></a>
+        <a href="review/taste-skill/412.png" class="capture phone"><img loading="lazy" src="review/taste-skill/412.png" alt="design-taste-frontend, вид при ширине 412 пикселей"><span>Телефон · 412 px</span></a>
+      </div>
+      <a class="prototype" href="results/taste-skill/index.html">Открыть прототип <span aria-hidden="true">↗</span></a>
+    </article>
+    <article id="impeccable">
+      <div class="heading">
+        <h2><span class="rank">2.</span> impeccable</h2>
+        <div class="mark"><strong>92/100</strong><span class="pass">Прошёл порог</span></div>
+      </div>
+      <p class="caption">Сводка сравнивает вес исходников и копий. Реальные миниатюры помогают узнать кадры, а фон проблемной строки выделяет её среди остальных. Мобильные фильтры занимают две строки.</p>
+      <div class="views">
+        <a href="review/impeccable/1280.png" class="capture desktop"><img loading="lazy" src="review/impeccable/1280.png" alt="impeccable, вид при ширине 1280 пикселей"><span>ПК · 1280 px</span></a>
+        <a href="review/impeccable/412.png" class="capture phone"><img loading="lazy" src="review/impeccable/412.png" alt="impeccable, вид при ширине 412 пикселей"><span>Телефон · 412 px</span></a>
+      </div>
+      <a class="prototype" href="results/impeccable/index.html">Открыть прототип <span aria-hidden="true">↗</span></a>
+    </article>
+    <article id="interface-design">
+      <div class="heading">
+        <h2><span class="rank">3.</span> interface-design</h2>
+        <div class="mark"><strong>91/100</strong><span class="pass">Прошёл порог</span></div>
+      </div>
+      <p class="caption">Самая сильная часть — визуальная связка прогресса и экономии с общей полосой. На телефоне сводка идёт после крупного активного файла, а миниатюры остальных кадров остаются небольшими.</p>
+      <div class="views">
+        <a href="review/interface-design/1280.png" class="capture desktop"><img loading="lazy" src="review/interface-design/1280.png" alt="interface-design, вид при ширине 1280 пикселей"><span>ПК · 1280 px</span></a>
+        <a href="review/interface-design/412.png" class="capture phone"><img loading="lazy" src="review/interface-design/412.png" alt="interface-design, вид при ширине 412 пикселей"><span>Телефон · 412 px</span></a>
+      </div>
+      <a class="prototype" href="results/interface-design/index.html">Открыть прототип <span aria-hidden="true">↗</span></a>
+    </article>
+    <article id="frontend-design">
+      <div class="heading">
+        <h2><span class="rank">4.</span> frontend-design</h2>
+        <div class="mark"><strong>90/100</strong><span class="pass">Прошёл порог</span></div>
+      </div>
+      <p class="caption">Широкий кадр с полосой прогресса и отдельная сводка хорошо работают на ПК. На телефоне причина блокировки видна ниже сводки, а текст статусов остаётся разборчивым.</p>
+      <div class="views">
+        <a href="review/frontend-design/1280.png" class="capture desktop"><img loading="lazy" src="review/frontend-design/1280.png" alt="frontend-design, вид при ширине 1280 пикселей"><span>ПК · 1280 px</span></a>
+        <a href="review/frontend-design/412.png" class="capture phone"><img loading="lazy" src="review/frontend-design/412.png" alt="frontend-design, вид при ширине 412 пикселей"><span>Телефон · 412 px</span></a>
+      </div>
+      <a class="prototype" href="results/frontend-design/index.html">Открыть прототип <span aria-hidden="true">↗</span></a>
+    </article>
+    <article id="building-native-ui">
+      <div class="heading">
+        <h2><span class="rank">5.</span> building-native-ui</h2>
+        <div class="mark"><strong>90/100</strong><span class="pass">Прошёл порог</span></div>
+      </div>
+      <p class="caption">Мобильные группы и переключатель компактны. У сохранённых копий видно, где они лежат. Цветная сводка доминирует над кадрами, а превью близки к значкам списка.</p>
+      <div class="views">
+        <a href="review/building-native-ui/1280.png" class="capture desktop"><img loading="lazy" src="review/building-native-ui/1280.png" alt="building-native-ui, вид при ширине 1280 пикселей"><span>ПК · 1280 px</span></a>
+        <a href="review/building-native-ui/412.png" class="capture phone"><img loading="lazy" src="review/building-native-ui/412.png" alt="building-native-ui, вид при ширине 412 пикселей"><span>Телефон · 412 px</span></a>
+      </div>
+      <a class="prototype" href="results/building-native-ui/index.html">Открыть прототип <span aria-hidden="true">↗</span></a>
+    </article>
+    <article id="frontend-ui-engineering">
+      <div class="heading">
+        <h2><span class="rank">6.</span> frontend-ui-engineering</h2>
+        <div class="mark"><strong>89/100</strong><span class="pass">Прошёл порог</span></div>
+      </div>
+      <p class="caption">Сводка с сегментами наглядно показывает экономию. Строки легко просмотреть, но иллюстрации маленькие, а правая колонка на ПК занята только сводкой.</p>
+      <div class="views">
+        <a href="review/frontend-ui-engineering/1280.png" class="capture desktop"><img loading="lazy" src="review/frontend-ui-engineering/1280.png" alt="frontend-ui-engineering, вид при ширине 1280 пикселей"><span>ПК · 1280 px</span></a>
+        <a href="review/frontend-ui-engineering/412.png" class="capture phone"><img loading="lazy" src="review/frontend-ui-engineering/412.png" alt="frontend-ui-engineering, вид при ширине 412 пикселей"><span>Телефон · 412 px</span></a>
+      </div>
+      <a class="prototype" href="results/frontend-ui-engineering/index.html">Открыть прототип <span aria-hidden="true">↗</span></a>
+    </article>
+    <article id="hallmark">
+      <div class="heading">
+        <h2><span class="rank">7.</span> hallmark</h2>
+        <div class="mark"><strong>89/100</strong><span class="pass">Прошёл порог</span></div>
+      </div>
+      <p class="caption">Две колонки отделяют работу от действий, тёплая палитра помогает считывать группы. На телефоне есть переход к действиям. Недоступный файл показан заглушкой, у активного файла небольшое превью.</p>
+      <div class="views">
+        <a href="review/hallmark/1280.png" class="capture desktop"><img loading="lazy" src="review/hallmark/1280.png" alt="hallmark, вид при ширине 1280 пикселей"><span>ПК · 1280 px</span></a>
+        <a href="review/hallmark/412.png" class="capture phone"><img loading="lazy" src="review/hallmark/412.png" alt="hallmark, вид при ширине 412 пикселей"><span>Телефон · 412 px</span></a>
+      </div>
+      <a class="prototype" href="results/hallmark/index.html">Открыть прототип <span aria-hidden="true">↗</span></a>
+    </article>
+    <article id="make-interfaces-feel-better">
+      <div class="heading">
+        <h2><span class="rank">8.</span> make-interfaces-feel-better</h2>
+        <div class="mark"><strong>89/100</strong><span class="pass">Прошёл порог</span></div>
+      </div>
+      <p class="caption">Понятно разведены ожидание переноса, ожидание сохранения и сохранённые копии. На 360 px описания в сохранённых строках дробятся из-за колонки результата, а визуальный язык близок к стандартным карточкам.</p>
+      <div class="views">
+        <a href="review/make-interfaces-feel-better/1280.png" class="capture desktop"><img loading="lazy" src="review/make-interfaces-feel-better/1280.png" alt="make-interfaces-feel-better, вид при ширине 1280 пикселей"><span>ПК · 1280 px</span></a>
+        <a href="review/make-interfaces-feel-better/412.png" class="capture phone"><img loading="lazy" src="review/make-interfaces-feel-better/412.png" alt="make-interfaces-feel-better, вид при ширине 412 пикселей"><span>Телефон · 412 px</span></a>
+      </div>
+      <a class="prototype" href="results/make-interfaces-feel-better/index.html">Открыть прототип <span aria-hidden="true">↗</span></a>
+    </article>
+    <article id="ui-ux-pro-max">
+      <div class="heading">
+        <h2><span class="rank">9.</span> ui-ux-pro-max</h2>
+        <div class="mark"><strong>88/100</strong><span class="pass">Прошёл порог</span></div>
+      </div>
+      <p class="caption">Отдельная зона действий справа хорошо читается на ПК. На телефоне крупные цифры и заголовки групп держат иерархию, но набор рамок и плашек даёт ощущение панели мониторинга.</p>
+      <div class="views">
+        <a href="review/ui-ux-pro-max/1280.png" class="capture desktop"><img loading="lazy" src="review/ui-ux-pro-max/1280.png" alt="ui-ux-pro-max, вид при ширине 1280 пикселей"><span>ПК · 1280 px</span></a>
+        <a href="review/ui-ux-pro-max/412.png" class="capture phone"><img loading="lazy" src="review/ui-ux-pro-max/412.png" alt="ui-ux-pro-max, вид при ширине 412 пикселей"><span>Телефон · 412 px</span></a>
+      </div>
+      <a class="prototype" href="results/ui-ux-pro-max/index.html">Открыть прототип <span aria-hidden="true">↗</span></a>
+    </article>
+    <article id="emil-design-eng">
+      <div class="heading">
+        <h2><span class="rank">10.</span> emil-design-eng</h2>
+        <div class="mark"><strong>86/100</strong><span class="pass">Прошёл порог</span></div>
+      </div>
+      <p class="caption">Понятный экран с отдельными блоками для исходника без доступа и копии к сохранению. На 360 px заголовок и кнопка демо переносятся одновременно. Причина недоступности указана обобщённо.</p>
+      <div class="views">
+        <a href="review/emil-design-eng/1280.png" class="capture desktop"><img loading="lazy" src="review/emil-design-eng/1280.png" alt="emil-design-eng, вид при ширине 1280 пикселей"><span>ПК · 1280 px</span></a>
+        <a href="review/emil-design-eng/412.png" class="capture phone"><img loading="lazy" src="review/emil-design-eng/412.png" alt="emil-design-eng, вид при ширине 412 пикселей"><span>Телефон · 412 px</span></a>
+      </div>
+      <a class="prototype" href="results/emil-design-eng/index.html">Открыть прототип <span aria-hidden="true">↗</span></a>
+    </article>
+</main>
+</html>

@@ -1,0 +1,613 @@
+{
+  "html": "file:///C:/Projects/SmartCompressor/DesignLab/SkillBenchmark/results/taste-skill/index.html",
+  "external": [],
+  "errors": [],
+  "samples": [
+    {
+      "width": 1280,
+      "height": 949,
+      "title": "Очередь сжатия · SmartCompressor",
+      "language": "ru",
+      "viewport": 1265,
+      "scrollWidth": 1265,
+      "images": 8,
+      "brokenImages": [],
+      "controls": [
+        {
+          "tag": "A",
+          "name": "К списку файлов",
+          "disabled": false,
+          "top": 6
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Приостановить очередь",
+          "disabled": false,
+          "top": 134
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все 7",
+          "disabled": false,
+          "top": 344
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе 3",
+          "disabled": false,
+          "top": 344
+        },
+        {
+          "tag": "BUTTON",
+          "name": "К действию 2",
+          "disabled": false,
+          "top": 344
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранено 2",
+          "disabled": false,
+          "top": 344
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Дорога через каньон, Видео",
+          "disabled": false,
+          "top": 403
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Звёзды над хребтом, Фото",
+          "disabled": false,
+          "top": 478
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Восстановить доступ — Звёзды над хребтом",
+          "disabled": false,
+          "top": 509
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Дом у озера, Видео",
+          "disabled": false,
+          "top": 553
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранить копию — Дом у озера",
+          "disabled": false,
+          "top": 573
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Лодка на озере, Видео",
+          "disabled": false,
+          "top": 623
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Рассвет в поле, Фото",
+          "disabled": false,
+          "top": 693
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Волны в море, Видео",
+          "disabled": false,
+          "top": 763
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Долина в горах, Фото",
+          "disabled": false,
+          "top": 833
+        },
+        {
+          "tag": "SUMMARY",
+          "name": "Фотографии из Unsplash",
+          "disabled": false,
+          "top": 905
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 928
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 952
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 975
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 999
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1022
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1046
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1069
+        }
+      ],
+      "lowContrast": [],
+      "text": "К списку файлов\nSmartCompressor\nДемонстрационные данные\nОчередь сжатия\n\nФото и видео · 7 файлов\n\nПриостановить очередь\nУже сэкономлено\n135,3 МБ\nПрогноз экономии\n330,8 МБ\nОсталось на сжатие\n≈ 4 мин 12 с\nФайлы\nВсе 7\nВ работе 3\nК действию 2\nСохранено 2\nДорога через каньон\nВидео · 00:46 · 248 МБ\nСжимается\n64%\nЗвёзды над хребтом\nФото · 12,8 МБ\nНужен доступ\nНет доступа к исходнику\nВосстановить доступ\nДом у озера\nВидео · 00:18 · 68 МБ\nЖдёт сохранения\nСохранить копию\nЛодка на озере\nВидео · 00:32 · 115 МБ\nВ очереди\nРассвет в поле\nФото · 15,2 МБ\nВ очереди\nВолны в море\nВидео · 00:39 · 178,6 МБ\nКопия сохранена\n−129 МБ\nДолина в горах\nФото · 8,4 МБ\nКопия сохранена\n−6,3 МБ\nВыбранный файл\n00:46\nДорога через каньон\n\nVID_20250819_145210.mp4 · 4K · MP4\n\nИсходник\n248 МБ\nОценка копии\n60 МБ\nСжимается\n64%\n\nПосле сжатия копия будет ждать сохранения.\n\nДемо сжатия и сохранения. Файлы на устройстве не меняются.\nФотографии из Unsplash",
+      "keyboard": [
+        {
+          "tag": "A",
+          "name": "К списку файлов",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Приостановить очередь",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все 7",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе 3",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "К действию 2",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранено 2",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Дорога через каньон, Видео",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Звёзды над хребтом, Фото",
+          "focusVisible": true
+        }
+      ]
+    },
+    {
+      "width": 412,
+      "height": 1365,
+      "title": "Очередь сжатия · SmartCompressor",
+      "language": "ru",
+      "viewport": 412,
+      "scrollWidth": 412,
+      "images": 7,
+      "brokenImages": [],
+      "controls": [
+        {
+          "tag": "A",
+          "name": "К списку файлов",
+          "disabled": false,
+          "top": 6
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Приостановить очередь",
+          "disabled": false,
+          "top": 152
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все 7",
+          "disabled": false,
+          "top": 432
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе 3",
+          "disabled": false,
+          "top": 432
+        },
+        {
+          "tag": "BUTTON",
+          "name": "К действию 2",
+          "disabled": false,
+          "top": 432
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранено 2",
+          "disabled": false,
+          "top": 432
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Дорога через каньон, Видео",
+          "disabled": false,
+          "top": 495
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Звёзды над хребтом, Фото",
+          "disabled": false,
+          "top": 598
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Восстановить доступ — Звёзды над хребтом",
+          "disabled": false,
+          "top": 687
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Дом у озера, Видео",
+          "disabled": false,
+          "top": 746
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранить копию — Дом у озера",
+          "disabled": false,
+          "top": 814
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Лодка на озере, Видео",
+          "disabled": false,
+          "top": 873
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Рассвет в поле, Фото",
+          "disabled": false,
+          "top": 962
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Волны в море, Видео",
+          "disabled": false,
+          "top": 1052
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Долина в горах, Фото",
+          "disabled": false,
+          "top": 1162
+        },
+        {
+          "tag": "SUMMARY",
+          "name": "Фотографии из Unsplash",
+          "disabled": false,
+          "top": 1321
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1344
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1344
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1344
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1368
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1368
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1368
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1391
+        }
+      ],
+      "lowContrast": [],
+      "text": "К списку файлов\nSmartCompressor\nДанные демо\nОчередь сжатия\n\nФото и видео · 7 файлов\n\nПриостановить очередь\nУже сэкономлено\n135,3 МБ\nПрогноз экономии\n330,8 МБ\nОсталось на сжатие\n≈ 4 мин 12 с\nФайлы\nВсе 7\nВ работе 3\nК действию 2\nСохранено 2\nДорога через каньон\nВидео · 00:46 · 248 МБ\nСжимается\n64%\nЗвёзды над хребтом\nФото · 12,8 МБ\nНужен доступ\nНет доступа к исходнику\nВосстановить доступ\nДом у озера\nВидео · 00:18 · 68 МБ\nЖдёт сохранения\nСохранить копию\nЛодка на озере\nВидео · 00:32 · 115 МБ\nВ очереди\nРассвет в поле\nФото · 15,2 МБ\nВ очереди\nВолны в море\nВидео · 00:39 · 178,6 МБ\nКопия сохранена\n−129 МБ\nДолина в горах\nФото · 8,4 МБ\nКопия сохранена\n−6,3 МБ\nДемо сжатия и сохранения. Файлы на устройстве не меняются.\nФотографии из Unsplash",
+      "keyboard": [
+        {
+          "tag": "A",
+          "name": "К списку файлов",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Приостановить очередь",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все 7",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе 3",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "К действию 2",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранено 2",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Дорога через каньон, Видео",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Звёзды над хребтом, Фото",
+          "focusVisible": true
+        }
+      ]
+    },
+    {
+      "width": 360,
+      "height": 1427,
+      "title": "Очередь сжатия · SmartCompressor",
+      "language": "ru",
+      "viewport": 360,
+      "scrollWidth": 360,
+      "images": 7,
+      "brokenImages": [],
+      "controls": [
+        {
+          "tag": "A",
+          "name": "К списку файлов",
+          "disabled": false,
+          "top": 6
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Приостановить очередь",
+          "disabled": false,
+          "top": 152
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все 7",
+          "disabled": false,
+          "top": 449
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе 3",
+          "disabled": false,
+          "top": 449
+        },
+        {
+          "tag": "BUTTON",
+          "name": "К действию 2",
+          "disabled": false,
+          "top": 449
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранено 2",
+          "disabled": false,
+          "top": 494
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Дорога через каньон, Видео",
+          "disabled": false,
+          "top": 557
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Звёзды над хребтом, Фото",
+          "disabled": false,
+          "top": 659
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Восстановить доступ — Звёзды над хребтом",
+          "disabled": false,
+          "top": 748
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Дом у озера, Видео",
+          "disabled": false,
+          "top": 807
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранить копию — Дом у озера",
+          "disabled": false,
+          "top": 875
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Лодка на озере, Видео",
+          "disabled": false,
+          "top": 934
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Рассвет в поле, Фото",
+          "disabled": false,
+          "top": 1024
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Волны в море, Видео",
+          "disabled": false,
+          "top": 1113
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Долина в горах, Фото",
+          "disabled": false,
+          "top": 1223
+        },
+        {
+          "tag": "SUMMARY",
+          "name": "Фотографии из Unsplash",
+          "disabled": false,
+          "top": 1382
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1406
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1406
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1429
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1429
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1429
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1453
+        },
+        {
+          "tag": "A",
+          "name": "",
+          "disabled": false,
+          "top": 1453
+        }
+      ],
+      "lowContrast": [],
+      "text": "К списку файлов\nSmartCompressor\nДанные демо\nОчередь сжатия\n\nФото и видео · 7 файлов\n\nПриостановить очередь\nУже сэкономлено\n135,3 МБ\nПрогноз экономии\n330,8 МБ\nОсталось на сжатие\n≈ 4 мин 12 с\nФайлы\nВсе 7\nВ работе 3\nК действию 2\nСохранено 2\nДорога через каньон\nВидео · 00:46 · 248 МБ\nСжимается\n64%\nЗвёзды над хребтом\nФото · 12,8 МБ\nНужен доступ\nНет доступа к исходнику\nВосстановить доступ\nДом у озера\nВидео · 00:18 · 68 МБ\nЖдёт сохранения\nСохранить копию\nЛодка на озере\nВидео · 00:32 · 115 МБ\nВ очереди\nРассвет в поле\nФото · 15,2 МБ\nВ очереди\nВолны в море\nВидео · 00:39 · 178,6 МБ\nКопия сохранена\n−129 МБ\nДолина в горах\nФото · 8,4 МБ\nКопия сохранена\n−6,3 МБ\nДемо сжатия и сохранения. Файлы на устройстве не меняются.\nФотографии из Unsplash",
+      "keyboard": [
+        {
+          "tag": "A",
+          "name": "К списку файлов",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Приостановить очередь",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все 7",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе 3",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "К действию 2",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранено 2",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Дорога через каньон, Видео",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Звёзды над хребтом, Фото",
+          "focusVisible": true
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "pattern": "Восстановить доступ",
+      "target": {
+        "name": "Восстановить доступ — Звёзды над хребтом",
+        "x": 182.9609375,
+        "y": 390.03125,
+        "hit": true
+      },
+      "changed": true,
+      "after": "К списку файлов\nSmartCompressor\nДанные демо\nОчередь сжатия\n\nФото и видео · 7 файлов\n\nПриостановить очередь\nУже сэкономлено\n135,3 МБ\nПрогноз экономии\n330,8 МБ\nОсталось на сжатие\n≈ 4 мин 12 с\nФайлы\nВсе 7\nВ работе 3\nК действию 2\nСохранено 2\nДорога через каньон\nВидео · 00:46 · 248 МБ\nСжимается\n64%\nЗвёзды над хребтом\nФото · 12,8 МБ\nНужен доступ\nНет доступа к исходнику\nВосстановить доступ\nДом у озера\nВидео · 00:18 · 68 МБ\nЖдёт сохранения\nСохранить копию\nЛодка на озере\nВидео · 00:32 · 115 МБ\nВ очереди\nРассвет в поле\nФото · 15,2 МБ\nВ очереди\nВолны в море\nВидео · 00:39 · 178,6 МБ\nКопия сохранена\n−129 МБ\nДолина в горах\nФото · 8,4 МБ\nКопия сохранена\n−6,3 МБ\nДемо сжатия и сохранения. Файлы на устройстве не меняются.\nФотографии из Unsplash\nДоступ к исходнику\n\nВернуть в очередь файл «Звёзды над хребтом» после восстановления доступа?\n\nВ демо доступ к файлам устройства не запрашивается.\n\nОтмена\nВернуть в очередь"
+    },
+    {
+      "pattern": "^Вернуть в очередь",
+      "target": {
+        "name": "Вернуть в очередь",
+        "x": 236.7578125,
+        "y": 493,
+        "hit": true
+      },
+      "changed": true,
+      "after": "К списку файлов\nSmartCompressor\nДанные демо\nОчередь сжатия\n\nФото и видео · 7 файлов\n\nПриостановить очередь\nУже сэкономлено\n135,3 МБ\nПрогноз экономии\n339,8 МБ\nОсталось на сжатие\n≈ 4 мин 34 с\nФайлы\nВсе 7\nВ работе 4\nК действию 1\nСохранено 2\nДорога через каньон\nВидео · 00:46 · 248 МБ\nСжимается\n64%\nДом у озера\nВидео · 00:18 · 68 МБ\nЖдёт сохранения\nСохранить копию\nЗвёзды над хребтом\nФото · 12,8 МБ\nВ очереди\nЛодка на озере\nВидео · 00:32 · 115 МБ\nВ очереди\nРассвет в поле\nФото · 15,2 МБ\nВ очереди\nВолны в море\nВидео · 00:39 · 178,6 МБ\nКопия сохранена\n−129 МБ\nДолина в горах\nФото · 8,4 МБ\nКопия сохранена\n−6,3 МБ\nДемо сжатия и сохранения. Файлы на устройстве не меняются.\nФотографии из Unsplash\n«Звёзды над хребтом» возвращён в очередь."
+    }
+  ]
+}

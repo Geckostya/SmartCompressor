@@ -1,0 +1,124 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:smart_compressor/companion_workspace.dart';
+import 'package:smart_compressor/history_dialogs.dart';
+import 'package:smart_compressor/main.dart';
+
+void main() {
+  testWidgets('desktop entry reports availability without a mock queue', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const SmartCompressorApp());
+    expect(find.text('Спутник SmartCompressor'), findsOneWidget);
+  });
+
+  testWidgets('large text and the keyboard keep invitation actions reachable', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(() {
+      tester.view.reset();
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showCompanionInvitation(context),
+              child: const Text('Компьютер'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Компьютер'));
+    await tester.pumpAndSettle();
+
+    final field = find.byKey(const Key('computer-invitation'));
+    await tester.ensureVisible(field);
+    await tester.pumpAndSettle();
+    expect(field.hitTestable(), findsOneWidget);
+    await tester.enterText(field, 'example');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Назад').hitTestable(), findsOneWidget);
+    expect(find.text('Подключить').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Назад'));
+    await tester.pumpAndSettle();
+    expect(find.text('Подключить компьютер'), findsNothing);
+  });
+
+  testWidgets('read-only history skips the clear button during traversal', (
+    tester,
+  ) async {
+    Future<HistoryAction?>? decision;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.windows),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () =>
+                  decision = showHistoryTools(context, 2, allowClear: false),
+              child: const Text('История'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('История'));
+    await tester.pumpAndSettle();
+    expect(find.text('Очистить историю'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(await decision, HistoryAction.report);
+  });
+
+  testWidgets('companion exit defaults to keeping the receiver open', (
+    tester,
+  ) async {
+    Future<bool?>? decision;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.windows),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => decision = confirmCompanionExit(context),
+              child: const Text('Запрос выхода'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    Future<void> open() async {
+      await tester.tap(find.text('Запрос выхода'));
+      await tester.pumpAndSettle();
+      expect(find.text('Закрыть спутник?'), findsOneWidget);
+    }
+
+    await open();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(await decision, isFalse);
+
+    await open();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(await decision, isNull);
+
+    await open();
+    await tester.tap(find.text('Закрыть спутник'));
+    await tester.pumpAndSettle();
+    expect(await decision, isTrue);
+  });
+}

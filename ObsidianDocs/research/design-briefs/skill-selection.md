@@ -1,0 +1,28 @@
+# Отбор скиллов
+
+Срез каталога Skills.sh на 5 ноября 2026 года. Число установок округлено и отражает видимость скилла. Для каждого кандидата я проверил назначение по исходнику, возможность использовать его отдельно и соответствие экрану очереди с фото и видео.
+
+| Скилл | Установки | Что проверяет в эксперименте | Зафиксированный источник |
+| --- | ---: | --- | --- |
+| [frontend-design](https://www.skills.sh/anthropics/skills/frontend-design) | 1,1 млн | Авторская арт-дирекция, типографика и композиция | [ca45fc49](https://github.com/anthropics/skills/tree/ca45fc496a3436251f191354091d557da31c15b5/skills/frontend-design) |
+| [interface-design](https://www.skills.sh/dammyjay93/interface-design/interface-design) | 32,2 тыс. | Иерархия и детали рабочих экранов, в том числе плотных списков | [2f9be320](https://github.com/dammyjay93/interface-design/tree/2f9be3206855bcb2d1d0af262c8bae25cba6658d/.claude/skills/interface-design) |
+| [ui-ux-pro-max](https://www.skills.sh/nextlevelbuilder/ui-ux-pro-max-skill/ui-ux-pro-max) | 436,1 тыс. | Локальная база дизайна и правила выбора палитры, типографики и паттернов | [b7d5353e](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/tree/b7d5353e0130feb8c5574ef1251f8a1db1873ccb/.claude/skills/ui-ux-pro-max) |
+| [design-taste-frontend](https://www.skills.sh/leonxlnx/taste-skill/design-taste-frontend) | 736,0 тыс. | Цельная композиция, визуальный ритм, дизайн-система и браузерные проверки | [9b4bf937](https://github.com/leonxlnx/taste-skill/tree/9b4bf937a1f69348126959c15d2f99a73e65699b/skills/taste-skill) |
+| [impeccable](https://www.skills.sh/pbakaus/impeccable/impeccable) | 387,5 тыс. | Самостоятельная методика для продуктовых экранов, охватывающая дизайн и проверку состояний | [c8891a9a](https://github.com/pbakaus/impeccable/tree/c8891a9ae865d6ee311836ae5199bfce0fe115b1/.agents/skills/impeccable) |
+| [hallmark](https://www.skills.sh/nutlope/hallmark/hallmark) | 91,4 тыс. | Выбор темы, вариативность композиции и проверка на шаблонные решения | [407fa689](https://github.com/nutlope/hallmark/tree/407fa689f4a276f2fd389208d271d0fef08f5058/skills/hallmark) |
+| [frontend-ui-engineering](https://www.skills.sh/addyosmani/agent-skills/frontend-ui-engineering) | 75,2 тыс. | Контракт экрана, адаптивность, семантика и обработка состояний | [301b02b1](https://github.com/addyosmani/agent-skills/tree/301b02b12bff98e4688e6984af6556802322bbde/skills/frontend-ui-engineering) |
+| [emil-design-eng](https://www.skills.sh/emilkowalski/skills/emil-design-eng) | 420,3 тыс. | Визуальная обратная связь и динамика при взаимодействии | [c8a79627](https://github.com/emilkowalski/skill/tree/c8a79627b59d72d764d6ab6f2c87c09a48169833/skills/emil-design-eng) |
+| [make-interfaces-feel-better](https://www.skills.sh/jakubkrehel/make-interfaces-feel-better/make-interfaces-feel-better) | 75,3 тыс. | Оптическое выравнивание, ритм, вложенные радиусы и другие детали интерфейса | [35545ea1](https://github.com/jakubkrehel/make-interfaces-feel-better/tree/35545ea1512ad59fa463e6b1f95ca9c052981fe6/skills/make-interfaces-feel-better) |
+| [building-native-ui](https://www.skills.sh/expo/skills/building-native-ui) | 58,1 тыс. | Мобильная навигация, геометрия, медиаконтент и нативное поведение | [06fcc81d](https://github.com/expo/skills/tree/06fcc81d979c015fc0e2ff55b5b733021f04ec3e/plugins/expo/skills/building-native-ui) |
+
+Девять скиллов дают способы проектировать веб-интерфейсы или доводить их до рабочего вида. Два из них специализируются на деталях. Их включил, чтобы проверить, достаточно ли такой методики для первого экрана. Десятый, Expo, представляет отдельный мобильный подход. Для него проверяется перенос принципов на веб. Зафиксированная версия сохраняет исходное имя `building-native-ui`, позже переименованное в `expo-native-ui`. В репозитории Taste каталог переименован в `taste-skill`, имя внутри `SKILL.md` совпадает с карточкой Skills.sh.
+
+В отборе также были:
+
+- `design-mobile-apps` и Superdesign требуют внешний сервис для генерации. Это добавило бы ещё один движок в сравнение агентов. [Sleek](https://github.com/designed-by-ai/skills/tree/03c20aec6dcedb5fabfb03dc37982eb52ef19ed6/skills/design-mobile-apps) · [Superdesign](https://github.com/superdesigndev/superdesign-skill/tree/main/skills/superdesign)
+- Uizze `ui-taste` включает адаптированные playbook-файлы Impeccable. Версия `frontend-design` из OpenDesign также прямо указывает общий источник с оригиналом Anthropic. [Uizze MANIFEST.json](https://uizze.sh/.well-known/skills/ui-taste/MANIFEST.json) · [OpenDesign](https://www.skills.sh/nexu-io/open-design/frontend-design)
+- Vercel `web-design-guidelines` предназначен для ревью, Stitch `design-md` извлекает систему из существующего проекта, `baseline-ui` ориентирован на быстрый проход по существующей вёрстке. [Vercel](https://www.skills.sh/vercel-labs/agent-skills/web-design-guidelines) · [Stitch](https://github.com/google-labs-code/stitch-skills/tree/0337446dadde6f8c94210444e2aa9d546126480f/plugins/stitch-utilities/skills/design-md) · [Baseline UI](https://github.com/ibelick/ui-skills/tree/00db7d656719c399c091f3ea138c6f42a7fa4d98/skills/baseline-ui)
+- shadcn/ui привязан к своему стеку и системе компонентов. Android Mobile Frontend Design точнее ориентирован на Android, но на момент отбора имел 108 установок и ориентирован на Compose и Views. [shadcn](https://www.skills.sh/shadcn-ui/ui/shadcn) · [Android Mobile Frontend Design](https://www.skills.sh/krutikjain/android-agent-skills/android-mobile-frontend-design)
+
+Пакеты лежат в `skills/` этой папки. Это снимки для эксперимента. Агенты читали свой `SKILL.md` по явному пути.
+

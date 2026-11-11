@@ -1,0 +1,470 @@
+package com.example.smart_compressor.media
+
+import android.graphics.BitmapFactory
+import androidx.exifinterface.media.ExifInterface
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.os.Build
+import android.util.Log
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.container.NalUnitUtil
+import java.io.DataInputStream
+import java.io.EOFException
+import java.io.File
+import kotlin.math.abs
+
+internal class MediaProblem(val code: String, message: String) : Exception(message)
+
+internal data class VideoColor(val standard: Int, val space: Int, val range: Int, val transfer: Int) {
+    // Unspecified fields are not a contradiction; known tags must agree.
+    fun agreesWith(other: VideoColor): Boolean =
+        (space <= 0 || other.space <= 0 || space == other.space) &&
+            (range <= 0 || other.range <= 0 || range == other.range) &&
+            (transfer <= 0 || other.transfer <= 0 || transfer == other.transfer)
+
+    fun preservedBy(copy: VideoColor): Boolean =
+        (standard == 0 || copy.standard == 0 || standard == copy.standard) &&
+            (space == Format.NO_VALUE || space == copy.space) &&
+            (range == Format.NO_VALUE || range == copy.range) &&
+            (transfer == Format.NO_VALUE || transfer == copy.transfer)
+}
+
+private const val AUDIO_TIMING_TOLERANCE_US = 150_000L
+
+internal data class AudioTiming(val span: LongRange, val gaps: List<LongRange>) {
+    fun preservedBy(copy: AudioTiming): Boolean =
+        span.matches(copy.span) &&
+            gaps.size == copy.gaps.size &&
+            gaps.indices.all { gaps[it].matches(copy.gaps[it]) }
+
+    private fun LongRange.matches(other: LongRange): Boolean =
+        abs(first - other.first) <= AUDIO_TIMING_TOLERANCE_US &&
+            abs(last - other.last) <= AUDIO_TIMING_TOLERANCE_US
+}
+
+internal data class AudioDetails(val channels: Int, val sampleRate: Int, val timing: AudioTiming? = null, val bitrateBps: Int? = null) {
+    fun preservedBy(copy: AudioDetails?): Boolean {
+        if (copy == null || channels != copy.channels || sampleRate != copy.sampleRate) return false
+        val source = timing ?: return true
+        return copy.timing?.let(source::preservedBy) == true
+    }
+}
+
+internal data class MediaDetails(
+    val mime: String,
+    val width: Int,
+    val height: Int,
+    val rotation: Int = 0,
+    val durationMs: Long = 0,
+    val audio: AudioDetails? = null,
+    val jpegMetadata: JpegMetadata? = null,
+    val exifOrientation: Int = 1,
+    val frameCount: Int? = null,
+    val pixelAspect: Float = 1f,
+    val videoColor: VideoColor? = null,
+    val reportedFrameCount: Int? = frameCount,
+    val nominalFrameRate: Double? = null,
+    val videoBitrateBps: Int? = null,
+    val overallBitrateBps: Int? = null,
+    val colorSpace: String? = null,
+    val videoHasDate: Boolean = false,
+    val videoHasLocation: Boolean = false,
+    val videoDataBitrateBps: Int? = null,
+    val audioDataBitrateBps: Int? = null,
+    val videoBitstreamColor: VideoColor? = null,
+) {
+    val hasConsistentVideoColor: Boolean
+        get() = videoColor?.let { declared ->
+            videoBitstreamColor?.let(declared::agreesWith)
+        } ?: true
+
+    val hasAudio: Boolean get() = audio != null
+    val displayWidth: Int get() = if (rotation % 180 == 0) width else height
+    val displayHeight: Int get() = if (rotation % 180 == 0) height else width
+    val displayPixelAspect: Float get() = if (rotation % 180 == 0) pixelAspect else 1f / pixelAspect
+    val extension: String get() = if (mime == "image/jpeg") "jpg" else "mp4"
+
+    fun report(): Map<String, Any?> = mapOf(
+        "schema" to 1, "mime" to mime,
+        "width" to displayWidth, "height" to displayHeight,
+        "encodedWidth" to width, "encodedHeight" to height,
+        "rotation" to rotation.takeIf { mime == "video/mp4" },
+        "exifOrientation" to exifOrientation.takeIf { mime == "image/jpeg" },
+        "durationMs" to durationMs.takeIf { mime == "video/mp4" },
+        "frameCount" to reportedFrameCount,
+        "nominalFrameRate" to nominalFrameRate,
+        "videoBitrateBps" to videoBitrateBps,
+        "overallBitrateBps" to overallBitrateBps,
+        "videoDataBitrateBps" to videoDataBitrateBps,
+        "audioDataBitrateBps" to audioDataBitrateBps,
+        "pixelAspectRatio" to displayPixelAspect.toDouble().takeIf { mime == "video/mp4" },
+        "hasAudio" to hasAudio, "audioChannels" to audio?.channels,
+        "audioSampleRate" to audio?.sampleRate, "audioBitrateBps" to audio?.bitrateBps,
+        "hasDate" to (jpegMetadata?.hasDate ?: videoHasDate),
+        "hasLocation" to (jpegMetadata?.hasLocation ?: videoHasLocation),
+        "hasExtraExif" to jpegMetadata?.hasExtraTags,
+        "colorTagsConflict" to !hasConsistentVideoColor,
+        "colorSpace" to (colorSpace ?: when (videoColor?.standard) {
+            MediaFormat.COLOR_STANDARD_BT601_PAL -> "bt601-pal"
+            MediaFormat.COLOR_STANDARD_BT601_NTSC -> "bt601-ntsc"
+            else -> when (videoColor?.space) {
+                C.COLOR_SPACE_BT601 -> "bt601"
+                C.COLOR_SPACE_BT709 -> "bt709"
+                else -> null
+            }
+        }),
+        "colorRange" to when (videoColor?.range) {
+            C.COLOR_RANGE_FULL -> "full"
+            C.COLOR_RANGE_LIMITED -> "limited"
+            else -> null
+        },
+        "colorTransfer" to when (videoColor?.transfer) {
+            C.COLOR_TRANSFER_LINEAR -> "linear"
+            C.COLOR_TRANSFER_SDR -> "sdr"
+            else -> null
+        },
+    )
+
+    fun describe() = mapOf(
+        "mime" to mime, "width" to displayWidth, "height" to displayHeight,
+        "durationMs" to durationMs, "hasAudio" to hasAudio,
+        "hasDate" to (jpegMetadata?.hasDate == true), "hasLocation" to (jpegMetadata?.hasLocation == true),
+        "media" to report(),
+    )
+}
+
+internal object MediaValidation {
+    const val MAX_BYTES = 256L * 1024 * 1024
+    private const val MAX_VIDEO_DURATION = 10 * 60 * 1000L
+    private const val MAX_PIXELS = 25_000_000L
+
+    fun inspect(
+        file: File,
+        decodeSamples: Boolean = true,
+        countFrames: Boolean = false,
+        checkAudioTiming: Boolean = false,
+        report: Boolean = false,
+    ): MediaDetails {
+        if (!file.isFile || file.length() < 12) bad("Файл пуст или повреждён")
+        if (file.length() > MAX_BYTES) throw MediaProblem("file_limit", "Файл больше 256 МиБ")
+        val header = ByteArray(12)
+        file.inputStream().use { stream ->
+            if (stream.read(header) != header.size) bad("Не удалось прочитать заголовок")
+        }
+        return when {
+            header[0] == 0xff.toByte() && header[1] == 0xd8.toByte() -> photo(file)
+            String(header, 4, 4, Charsets.US_ASCII) == "ftyp" &&
+                String(header, 8, 4, Charsets.US_ASCII) != "qt  " -> video(file, decodeSamples, countFrames, checkAudioTiming, report)
+            else -> unsupported("Файл повреждён или имеет формат вне JPEG и SDR MP4 с H.264")
+        }
+    }
+
+    fun compare(source: MediaDetails, result: MediaDetails, keepPhotoMetadata: Boolean) {
+        if (source.mime != result.mime ||
+            source.displayWidth != result.displayWidth ||
+            source.displayHeight != result.displayHeight ||
+            abs(source.durationMs - result.durationMs) > 150
+        ) bad("Параметры сохранённой копии отличаются от исходника")
+        if (source.frameCount != null && result.frameCount != source.frameCount) {
+            throw MediaProblem(
+                "video_frame_loss",
+                "Не удалось сохранить исходное число кадров. Можно попробовать сжатие на ПК.",
+            )
+        }
+        val audio = source.audio
+        if (audio?.preservedBy(result.audio) == false || (audio == null && result.audio != null)) {
+            throw MediaProblem("video_audio_changed", "Копия изменила параметры или временную структуру звука")
+        }
+        val sourceAspect = source.displayPixelAspect
+        val resultAspect = result.displayPixelAspect
+        if (abs(sourceAspect - resultAspect) > maxOf(sourceAspect, resultAspect) * 1e-6f) {
+            throw MediaProblem("video_aspect_changed", "Копия изменила пропорции видео")
+        }
+        if (!result.hasConsistentVideoColor) {
+            Log.w("SmartCompressor", "Inconsistent output color: format="+result.videoColor+" avc="+result.videoBitstreamColor)
+            throw MediaProblem(
+                "video_color_changed",
+                "Цветовые теги MP4 и H.264 готовой копии различаются. Копия не сохранена.",
+            )
+        }
+        if (source.videoColor != null && result.videoColor != null &&
+            !source.videoColor.preservedBy(result.videoColor)
+        ) {
+            Log.w("SmartCompressor", "Color validation: source="+source.videoColor+" output="+result.videoColor+" bitstream="+result.videoBitstreamColor)
+            throw MediaProblem("video_color_changed", "Копия изменила цветовые параметры видео")
+        }
+        if (source.mime == "image/jpeg") {
+            val original = source.jpegMetadata!!
+            val copy = result.jpegMetadata!!
+            if (result.exifOrientation != ExifInterface.ORIENTATION_NORMAL) {
+                bad("Не удалось нормализовать ориентацию JPEG")
+            }
+            if (copy.capture != original.capture.takeIf { keepPhotoMetadata && original.hasDate }.orEmpty()) {
+                bad("Не удалось подтвердить дату JPEG")
+            }
+            if (copy.position != original.position.takeIf { keepPhotoMetadata && original.hasLocation }.orEmpty()) {
+                bad("Не удалось подтвердить политику геометки JPEG")
+            }
+            if (copy.hasExtraTags) bad("Копия содержит непредусмотренные метаданные JPEG")
+        }
+    }
+
+    private fun requireSingleJpeg(file: File) {
+        try {
+            DataInputStream(file.inputStream().buffered()).use { input ->
+                if (input.readUnsignedShort() != 0xffd8) bad("JPEG не читается")
+                var inScan = false
+                while (true) {
+                    if (input.readUnsignedByte() != 0xff) {
+                        if (!inScan) bad("JPEG не читается")
+                        continue
+                    }
+                    var marker: Int
+                    do {
+                        marker = input.readUnsignedByte()
+                    } while (marker == 0xff)
+                    if (inScan && (marker == 0x00 || marker in 0xd0..0xd7)) continue
+                    when (marker) {
+                        0xd9 -> {
+                            if (input.read() != -1) {
+                                unsupported("JPEG содержит дополнительные данные после основного изображения")
+                            }
+                            return
+                        }
+                        0x01 -> continue // TEM is a standalone marker.
+                        0x00, in 0xd0..0xd8 -> bad("JPEG не читается")
+                    }
+                    val length = input.readUnsignedShort()
+                    if (length < 2 || input.skipBytes(length - 2) != length - 2) {
+                        bad("JPEG не читается")
+                    }
+                    inScan = marker == 0xda
+                }
+            }
+        } catch (_: EOFException) {
+            unsupported("JPEG не завершён")
+        }
+    }
+
+    private fun photo(file: File): MediaDetails {
+        requireSingleJpeg(file)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        val width = bounds.outWidth
+        val height = bounds.outHeight
+        if (width <= 0 || height <= 0) bad("JPEG не читается")
+        if (width.toLong() * height > MAX_PIXELS) unsupported("Фото больше 25 Мп")
+        if (bounds.outColorSpace?.isSrgb == false) unsupported("Поддерживается JPEG в sRGB")
+        val bitmap = BitmapFactory.decodeFile(
+            file.path, BitmapFactory.Options().apply { inSampleSize = 4 },
+        ) ?: bad("Не удалось декодировать JPEG")
+        try {
+            if (Build.VERSION.SDK_INT >= 34 && bitmap.hasGainmap()) {
+                unsupported("Фото Ultra HDR пока не поддерживается")
+            }
+        } finally {
+            bitmap.recycle()
+        }
+        val exif = ExifInterface(file.path)
+        val rawOrientation = exif.getAttributeInt(
+            ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_UNDEFINED,
+        )
+        val orientation = if (rawOrientation == ExifInterface.ORIENTATION_UNDEFINED) {
+            ExifInterface.ORIENTATION_NORMAL
+        } else {
+            rawOrientation
+        }
+        if (orientation !in 1..8) unsupported("Нестандартная EXIF-ориентация JPEG")
+        return MediaDetails(
+            "image/jpeg", width, height,
+            rotation = if (orientation in 5..8) 90 else 0,
+            jpegMetadata = JpegMetadata.read(exif),
+            exifOrientation = orientation,
+            colorSpace = "srgb".takeIf { bounds.outColorSpace?.isSrgb == true },
+        )
+    }
+
+    private fun video(
+        file: File, decodeSamples: Boolean, countFrames: Boolean, checkAudioTiming: Boolean, report: Boolean,
+    ): MediaDetails {
+        val extractor = MediaExtractor()
+        val retriever = MediaMetadataRetriever()
+        try {
+            extractor.setDataSource(file.path)
+            var video: MediaFormat? = null
+            var videoIndex = -1
+            var audio: AudioDetails? = null
+            var audioIndex = -1
+            repeat(extractor.trackCount) { index ->
+                val track = extractor.getTrackFormat(index)
+                when (track.getString(MediaFormat.KEY_MIME)) {
+                    MediaFormat.MIMETYPE_VIDEO_AVC -> {
+                        if (video != null) unsupported("В MP4 несколько видеодорожек")
+                        video = track
+                        videoIndex = index
+                    }
+                    MediaFormat.MIMETYPE_AUDIO_AAC -> {
+                        val channels = track.number(MediaFormat.KEY_CHANNEL_COUNT)
+                        val sampleRate = track.number(MediaFormat.KEY_SAMPLE_RATE)
+                        if (audio != null || channels !in 1..2 || sampleRate <= 0) {
+                            unsupported("Поддерживается одна дорожка AAC, моно или стерео")
+                        }
+                        audio = AudioDetails(channels, sampleRate, bitrateBps = track.number(MediaFormat.KEY_BIT_RATE).takeIf { it > 0 })
+                        audioIndex = index
+                    }
+                    else -> unsupported("В MP4 есть неподдерживаемая дорожка")
+                }
+            }
+            val format = video ?: bad("В MP4 отсутствует видео H.264")
+            val sps = format.avcSps()
+            val color = format.videoColor(sps)
+            if (color.transfer == MediaFormat.COLOR_TRANSFER_ST2084 ||
+                color.transfer == MediaFormat.COLOR_TRANSFER_HLG ||
+                color.space == C.COLOR_SPACE_BT2020
+            ) unsupported("Видео HDR и BT.2020 пока не поддерживаются")
+            val width = format.number(MediaFormat.KEY_WIDTH)
+            val height = format.number(MediaFormat.KEY_HEIGHT)
+            if (width <= 0 || height <= 0) bad("Не удалось определить размеры видео")
+            if (maxOf(width, height) > 3840 || minOf(width, height) > 2160 ||
+                format.number(MediaFormat.KEY_FRAME_RATE) > 60
+            ) unsupported("Поддерживается видео до 4K и 60 кадров/с")
+            retriever.setDataSource(file.path)
+            val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: bad("Не удалось определить длительность видео")
+            if (duration !in 1..MAX_VIDEO_DURATION) unsupported("Видео длиннее 10 минут или без длительности")
+            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                ?.toIntOrNull() ?: 0
+            if (rotation !in listOf(0, 90, 180, 270)) unsupported("Нестандартный поворот видео")
+            if (decodeSamples) {
+                for (position in listOf(0L, duration / 2, duration * 9 / 10).distinct()) {
+                    val frame = retriever.getScaledFrameAtTime(
+                        position * 1000, MediaMetadataRetriever.OPTION_CLOSEST, 128, 128,
+                    ) ?: bad("Не удалось декодировать контрольный кадр")
+                    frame.recycle()
+                }
+            }
+            val checkedAudio = if (checkAudioTiming) {
+                audio?.copy(timing = audioTiming(extractor, audioIndex))
+            } else audio
+            val frames = if (countFrames || report) {
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
+                    ?.toIntOrNull()?.takeIf { it > 0 }
+                    ?: countVideoSamples(extractor, videoIndex)
+            } else null
+            val measure = countFrames || report
+            fun trackDuration(index: Int): Long = runCatching {
+                extractor.getTrackFormat(index).getLong(MediaFormat.KEY_DURATION)
+            }.getOrDefault(duration * 1000L).takeIf { it > 0 } ?: duration * 1000L
+            val videoDataRate = if (measure) averageTrackBitrate(file, videoIndex, trackDuration(videoIndex)) else null
+            val audioDataRate = if (measure && audioIndex >= 0) averageTrackBitrate(file, audioIndex, trackDuration(audioIndex)) else null
+            return MediaDetails(
+                "video/mp4", width, height, rotation, duration, checkedAudio, frameCount = frames.takeIf { countFrames },
+                pixelAspect = format.videoPixelAspect(sps), videoColor = color,
+                videoBitstreamColor = sps?.let { VideoColor(0, it.colorSpace, it.colorRange, it.colorTransfer) },
+                reportedFrameCount = frames,
+                videoDataBitrateBps = videoDataRate, audioDataBitrateBps = audioDataRate,
+                nominalFrameRate = (runCatching { format.getFloat(MediaFormat.KEY_FRAME_RATE).toDouble() }
+                    .getOrElse { format.number(MediaFormat.KEY_FRAME_RATE).toDouble() }).takeIf { it.isFinite() && it > 0 },
+                videoBitrateBps = format.number(MediaFormat.KEY_BIT_RATE).takeIf { it > 0 },
+                overallBitrateBps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()?.takeIf { it > 0 },
+                videoHasDate = !retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE).isNullOrBlank(),
+                videoHasLocation = !retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION).isNullOrBlank(),
+            )
+        } finally {
+            retriever.release()
+            extractor.release()
+        }
+    }
+
+    private fun MediaFormat.videoColor(sps: NalUnitUtil.SpsData?): VideoColor {
+        val standard = number(MediaFormat.KEY_COLOR_STANDARD)
+        val space = when (standard) {
+            MediaFormat.COLOR_STANDARD_BT601_NTSC, MediaFormat.COLOR_STANDARD_BT601_PAL -> C.COLOR_SPACE_BT601
+            0 -> sps?.colorSpace ?: Format.NO_VALUE
+            else -> standard
+        }
+        val range = number(MediaFormat.KEY_COLOR_RANGE).takeIf { it > 0 } ?: sps?.colorRange ?: Format.NO_VALUE
+        val transfer = number(MediaFormat.KEY_COLOR_TRANSFER).takeIf { it > 0 } ?: sps?.colorTransfer ?: Format.NO_VALUE
+        return VideoColor(standard, space, range, transfer)
+    }
+
+    private fun MediaFormat.videoPixelAspect(sps: NalUnitUtil.SpsData?): Float {
+        val width = number("sar-width")
+        val height = number("sar-height")
+        return if (width > 0 && height > 0) width.toFloat() / height else sps?.pixelWidthHeightRatio ?: 1f
+    }
+
+    // Some MP4s describe the aspect ratio and color only in the AVC sequence parameter set.
+    private fun MediaFormat.avcSps(): NalUnitUtil.SpsData? {
+        val csd = getByteBuffer("csd-0")?.duplicate() ?: return null
+        val sps = ByteArray(csd.remaining()).also { csd.get(it) }
+        val nalOffset = 4 // MediaExtractor prefixes AVC parameter sets with 00 00 00 01.
+        if (sps.size <= nalOffset || (sps[nalOffset].toInt() and 0x1f) != 7) {
+            bad("Не удалось прочитать параметры H.264")
+        }
+        return runCatching { NalUnitUtil.parseSpsNalUnit(sps, nalOffset, sps.size) }
+            .getOrElse { bad("Не удалось прочитать параметры H.264") }
+    }
+
+    private fun audioTiming(extractor: MediaExtractor, index: Int): AudioTiming {
+        extractor.selectTrack(index)
+        try {
+            if (extractor.sampleTrackIndex != index) bad("Дорожка AAC не содержит сэмплов")
+            val first = extractor.sampleTime
+            var last = first
+            val gaps = mutableListOf<LongRange>()
+            val limit = MAX_VIDEO_DURATION * 1000L + AUDIO_TIMING_TOLERANCE_US
+            if (first !in -AUDIO_TIMING_TOLERANCE_US..limit) bad("Некорректное начало дорожки AAC")
+            while (extractor.advance()) {
+                val time = extractor.sampleTime
+                if (time < last || time > limit) bad("Некорректные отметки времени AAC")
+                if (time - last > AUDIO_TIMING_TOLERANCE_US) gaps.add(last..time)
+                last = time
+            }
+            return AudioTiming(first..last, gaps)
+        } finally {
+            extractor.unselectTrack(index)
+        }
+    }
+
+    private fun countVideoSamples(extractor: MediaExtractor, index: Int): Int? {
+        extractor.selectTrack(index)
+        try {
+            var count = 0
+            while (extractor.sampleTime >= 0) {
+                count++
+                if (!extractor.advance()) break
+            }
+            return count.takeIf { it > 0 }
+        } finally {
+            extractor.unselectTrack(index)
+        }
+    }
+
+    private fun averageTrackBitrate(file: File, index: Int, durationUs: Long): Int? {
+        if (index < 0 || durationUs <= 0) return null
+        // A fresh extractor starts before the first sample. An earlier timing/count
+        // pass may have exhausted another extractor; track selection is not a rewind.
+        val packets = MediaExtractor()
+        try {
+            packets.setDataSource(file.path)
+            packets.selectTrack(index)
+            var bytes = 0L
+            while (packets.sampleTrackIndex == index) {
+                val size = packets.sampleSize
+                if (size < 0 || bytes + size > MAX_BYTES) return null
+                bytes += size
+                if (!packets.advance()) break
+            }
+            return (bytes * 8_000_000L / durationUs).takeIf { it in 1..Int.MAX_VALUE.toLong() }?.toInt()
+        } finally {
+            packets.release()
+        }
+    }
+
+    private fun MediaFormat.number(key: String) = runCatching { getInteger(key) }.getOrDefault(0)
+    private fun bad(reason: String): Nothing = throw MediaProblem("invalid_media", reason)
+    private fun unsupported(reason: String): Nothing = throw MediaProblem("unsupported_media", reason)
+}

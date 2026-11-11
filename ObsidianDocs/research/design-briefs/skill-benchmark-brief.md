@@ -1,0 +1,9 @@
+# SmartCompressor UI benchmark
+
+Design and implement an original standalone responsive web page prototype in Russian for SmartCompressor, an Android and Windows app that compresses photos and videos.
+
+Use the assigned skill only. Do not inspect any project files, project design instructions, prior implementations, mockups, design notes, design history, other agents' work or Doop. Do not use Doop. Decide the composition, design direction, hierarchy, colors, typography and visual treatment yourself. Aim for a stylish modern interface suitable for everyday use. Treat the skill as design guidance and use the brief's deliverable format if they conflict.
+
+The screen shows the photo and video compression queue. A person should immediately see what is processing, what has been saved, and where they need to act. Show total reduction already achieved for saved copies, estimated additional reduction and estimated remaining time. For each file show recognizable media identity, photo versus video, current status, progress for active compression, reduction for saved copies, and a reason and useful next action if blocked. Distinguish files waiting in the queue, copies awaiting transfer or save confirmation, and copies actually saved. Camera filenames have low information value, so avoid relying on them to tell files apart. Use plausible, internally consistent fictional fixtures marked as demonstration data. Make relevant controls work within the prototype without implying real compression, file deletion or transfer.
+
+Support narrow phones and desktops. Deliver a single self-contained index.html that works offline, with embedded assets and no build step. Keep design notes, scripts and QA evidence in your assigned scratch directory. Verify visually and exercise responsive layout, keyboard and state handling as appropriate. Submit one final version after your own QA. Once submitted, it is frozen for evaluation.

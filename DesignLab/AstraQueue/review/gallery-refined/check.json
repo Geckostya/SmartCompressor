@@ -1,0 +1,397 @@
+{
+  "html": "file:///C:/Projects/SmartCompressor/DesignLab/AstraQueue/results/gallery-refined/index.html",
+  "external": [],
+  "errors": [],
+  "samples": [
+    {
+      "width": 1280,
+      "height": 1053,
+      "title": "Очередь · SmartCompressor",
+      "language": "ru",
+      "viewport": 1265,
+      "scrollWidth": 1265,
+      "images": 6,
+      "brokenImages": [],
+      "controls": [
+        {
+          "tag": "BUTTON",
+          "name": "Ⅱ Пауза",
+          "disabled": false,
+          "top": 48
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все\n5",
+          "disabled": false,
+          "top": 291
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе\n2",
+          "disabled": false,
+          "top": 291
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Требует действия\n2",
+          "disabled": false,
+          "top": 291
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранено\n1",
+          "disabled": false,
+          "top": 291
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_184538.mp4, видео, Сжимается, 68%",
+          "disabled": false,
+          "top": 345
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_190216.mp4, видео, В очереди",
+          "disabled": false,
+          "top": 345
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261028_153027.jpg, изображение, Копия ждёт сохранения, меньше на 70%",
+          "disabled": false,
+          "top": 345
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_142359.mp4, видео, Сохранено, меньше на 70%",
+          "disabled": false,
+          "top": 653
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261028_161045.jpg, изображение, Нет доступа",
+          "disabled": false,
+          "top": 653
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Демо: следующий шаг →",
+          "disabled": false,
+          "top": 995
+        }
+      ],
+      "lowContrast": [],
+      "text": "Очередь5 файлов\nⅡ Пауза\n420 МБ\nУже сэкономлено\n1,18 ГБ\nЕщё ожидается\n≈ 4 мин\nДо конца сжатия\nСжатие очереди\n54%\nВсе\n5\nВ работе\n2\nТребует действия\n2\nСохранено\n1\n▷ 0:42\n↘ 68%\n▷ 0:36\n◷\n▧\n−70%\n▷ 0:28\n−70%\n▧\n!\n\nВидео · 0:42\n\nСжимается\n\nVID_20261028_184538.mp4\n\nОригинал\n900 МБ\nОценка копии\n270 МБ\nРазница\n−630 МБ · 70%\n\nОригинал остаётся на месте.\n\nОригиналы сохранены.\nЭкономия — разница в размере копий.\nДемо: следующий шаг →",
+      "keyboard": [
+        {
+          "tag": "BUTTON",
+          "name": "Ⅱ Пауза",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все\n5",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе\n2",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Требует действия\n2",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранено\n1",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_184538.mp4, видео, Сжимается, 68%",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_190216.mp4, видео, В очереди",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261028_153027.jpg, изображение, Копия ждёт сохранения, меньше на 70%",
+          "focusVisible": true
+        }
+      ]
+    },
+    {
+      "width": 412,
+      "height": 860,
+      "title": "Очередь · SmartCompressor",
+      "language": "ru",
+      "viewport": 412,
+      "scrollWidth": 412,
+      "images": 5,
+      "brokenImages": [],
+      "controls": [
+        {
+          "tag": "BUTTON",
+          "name": "Ⅱ Пауза",
+          "disabled": false,
+          "top": 25
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все\n5",
+          "disabled": false,
+          "top": 311
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе\n2",
+          "disabled": false,
+          "top": 311
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Требует действия\n2",
+          "disabled": false,
+          "top": 311
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранено\n1",
+          "disabled": false,
+          "top": 311
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_184538.mp4, видео, Сжимается, 68%",
+          "disabled": false,
+          "top": 359
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_190216.mp4, видео, В очереди",
+          "disabled": false,
+          "top": 359
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261028_153027.jpg, изображение, Копия ждёт сохранения, меньше на 70%",
+          "disabled": false,
+          "top": 359
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_142359.mp4, видео, Сохранено, меньше на 70%",
+          "disabled": false,
+          "top": 504
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261028_161045.jpg, изображение, Нет доступа",
+          "disabled": false,
+          "top": 504
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Демо: следующий шаг →",
+          "disabled": false,
+          "top": 682
+        }
+      ],
+      "lowContrast": [],
+      "text": "Очередь5 файлов\nⅡ Пауза\n420 МБ\nУже сэкономлено\n1,18 ГБ\nЕщё ожидается\n≈ 4 мин\nДо конца сжатия\nСжатие очереди\n54%\nВсе\n5\nВ работе\n2\nТребует действия\n2\nСохранено\n1\n▷ 0:42\n↘ 68%\n▷ 0:36\n◷\n▧\n−70%\n▷ 0:28\n−70%\n▧\n!\nОригиналы сохранены.\nЭкономия — разница в размере копий.\nДемо: следующий шаг →",
+      "keyboard": [
+        {
+          "tag": "BUTTON",
+          "name": "Ⅱ Пауза",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все\n5",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе\n2",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Требует действия\n2",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранено\n1",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_184538.mp4, видео, Сжимается, 68%",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_190216.mp4, видео, В очереди",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261028_153027.jpg, изображение, Копия ждёт сохранения, меньше на 70%",
+          "focusVisible": true
+        }
+      ]
+    },
+    {
+      "width": 360,
+      "height": 780,
+      "title": "Очередь · SmartCompressor",
+      "language": "ru",
+      "viewport": 360,
+      "scrollWidth": 360,
+      "images": 5,
+      "brokenImages": [],
+      "controls": [
+        {
+          "tag": "BUTTON",
+          "name": "Ⅱ Пауза",
+          "disabled": false,
+          "top": 25
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все\n5",
+          "disabled": false,
+          "top": 311
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе\n2",
+          "disabled": false,
+          "top": 311
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Требует действия\n2",
+          "disabled": false,
+          "top": 311
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранено\n1",
+          "disabled": false,
+          "top": 311
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_184538.mp4, видео, Сжимается, 68%",
+          "disabled": false,
+          "top": 359
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_190216.mp4, видео, В очереди",
+          "disabled": false,
+          "top": 359
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261028_153027.jpg, изображение, Копия ждёт сохранения, меньше на 70%",
+          "disabled": false,
+          "top": 359
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_142359.mp4, видео, Сохранено, меньше на 70%",
+          "disabled": false,
+          "top": 484
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261028_161045.jpg, изображение, Нет доступа",
+          "disabled": false,
+          "top": 484
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Демо: следующий шаг →",
+          "disabled": false,
+          "top": 644
+        }
+      ],
+      "lowContrast": [],
+      "text": "Очередь5 файлов\nⅡ Пауза\n420 МБ\nУже сэкономлено\n1,18 ГБ\nЕщё ожидается\n≈ 4 мин\nДо конца сжатия\nСжатие очереди\n54%\nВсе\n5\nВ работе\n2\nТребует действия\n2\nСохранено\n1\n▷ 0:42\n↘ 68%\n▷ 0:36\n◷\n▧\n−70%\n▷ 0:28\n−70%\n▧\n!\nОригиналы сохранены.\nЭкономия — разница в размере копий.\nДемо: следующий шаг →",
+      "keyboard": [
+        {
+          "tag": "BUTTON",
+          "name": "Ⅱ Пауза",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Все\n5",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "В работе\n2",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Требует действия\n2",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "Сохранено\n1",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_184538.mp4, видео, Сжимается, 68%",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "VID_20261028_190216.mp4, видео, В очереди",
+          "focusVisible": true
+        },
+        {
+          "tag": "BUTTON",
+          "name": "IMG_20261028_153027.jpg, изображение, Копия ждёт сохранения, меньше на 70%",
+          "focusVisible": true
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "pattern": "^IMG_20261028_161045",
+      "target": {
+        "name": "IMG_20261028_161045.jpg, изображение, Нет доступа",
+        "x": 180,
+        "y": 542.3125,
+        "hit": true
+      },
+      "changed": true,
+      "after": "Очередь5 файлов\nⅡ Пауза\n420 МБ\nУже сэкономлено\n1,18 ГБ\nЕщё ожидается\n≈ 4 мин\nДо конца сжатия\nСжатие очереди\n54%\nВсе\n5\nВ работе\n2\nТребует действия\n2\nСохранено\n1\n▷ 0:42\n↘ 68%\n▷ 0:36\n◷\n▧\n−70%\n▷ 0:28\n−70%\n▧\n!\nОригиналы сохранены.\nЭкономия — разница в размере копий.\nДемо: следующий шаг →\n×\nИсходник недоступен\n\nIMG_20261028_161045.jpg\n\nОригинал\n50 МБ\nОценка копии\n18 МБ\nРазница\n−32 МБ · 64%\n\nВыберите исходник снова, чтобы продолжить.\n\nВыбрать снова"
+    },
+    {
+      "pattern": "^Выбрать снова$",
+      "target": {
+        "name": "Выбрать снова",
+        "x": 180,
+        "y": 652.25,
+        "hit": true
+      },
+      "changed": true,
+      "after": "Очередь5 файлов\nⅡ Пауза\n420 МБ\nУже сэкономлено\n1,18 ГБ\nЕщё ожидается\n≈ 4 мин\nДо конца сжатия\nСжатие очереди\n54%\nВсе\n5\nВ работе\n3\nТребует действия\n1\nСохранено\n1\n▷ 0:42\n↘ 68%\n▷ 0:36\n◷\n▧\n−70%\n▷ 0:28\n−70%\n▧\n◷\nОригиналы сохранены.\nЭкономия — разница в размере копий.\nДемо: следующий шаг →\nДемо: доступ восстановлен.\nДемо: доступ восстановлен."
+    }
+  ]
+}

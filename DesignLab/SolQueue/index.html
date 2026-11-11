@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SmartCompressor · два прогона Sol</title>
+<style>
+*{box-sizing:border-box}
+:root{color:#222822;background:#f5f4ef;font:16px/1.5 system-ui,sans-serif}
+body{margin:0}
+main{max-width:1320px;margin:auto;padding:clamp(16px,4vw,52px)}
+header{max-width:68ch}
+h1{font-size:clamp(29px,4vw,48px);line-height:1.1;letter-spacing:-.035em;margin:0 0 14px}
+h2{font-size:23px;line-height:1.15;margin:0}
+p{color:#414a41}
+a{color:#105749;text-underline-offset:3px}
+fieldset{margin:24px 0 14px;border:0;padding:0}
+legend{font-weight:650;margin-bottom:3px}
+label{display:inline-flex;align-items:center;min-height:36px;gap:6px;margin-right:16px}
+input{accent-color:#105749}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:20px}
+article{display:grid;grid-template-rows:auto 1fr auto auto auto;align-items:start;min-width:0;padding-top:15px;border-top:1px solid #b6bcb2}
+.open{display:block;margin:0 0 12px;font-weight:650}
+.preview{display:block;width:100%;overflow:hidden;border:1px solid #b6bcb2;border-radius:9px;background:#e4e8df}
+.preview img{display:block;width:100%;height:100%;object-fit:cover;object-position:top}
+.phone{max-width:360px;aspect-ratio:360/780}
+.desktop{aspect-ratio:1280/900;display:none}
+main:has(#desktop:checked) .phone{display:none}
+main:has(#desktop:checked) .desktop{display:block}
+.qa{font-size:14px}
+:focus-visible{outline:2px solid #105749;outline-offset:4px}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Два прогона Sol</h1>
+  <p>Оба агента работали на Sol без скилла. Второй получил правки «Монтажной» и пять фотографий из её сохранённого фрейма Doop. Страницы проверены офлайн в Chrome на 360, 412 и 1280 px.</p>
+  <p><a href="../AstraQueue/BRIEF.md">Общий бриф</a> · <a href="GALLERY-BRIEF.md">Правки «Монтажной»</a></p>
+</header>
+<fieldset>
+  <legend>Компоновка</legend>
+  <label><input type="radio" name="view" id="phone" checked> Телефон</label>
+  <label><input type="radio" name="view" id="desktop"> ПК</label>
+</fieldset>
+<div class="cards">
+<article>
+  <h2>Контрольный бриф</h2>
+  <p>На телефоне список, на ПК три группы по стадиям. Встроенные иллюстрации помогают различать файлы, автоимена видны во всех карточках.</p>
+  <a class="open" href="results/control/index.html">Открыть интерактивный прототип</a>
+  <a class="preview phone" href="review/control/360.png"><img src="review/control/360.png" alt="Контрольный бриф, телефон 360 px"></a>
+  <a class="preview desktop" href="review/control/1280.png"><img src="review/control/1280.png" alt="Контрольный бриф, ПК 1280 px"></a>
+  <p class="qa">На 360 × 780 px полностью видны 3 из 7 файлов. Восстановление доступа возвращает файл в очередь. <a href="review/control/check.json">Данные проверки</a></p>
+</article>
+<article>
+  <h2>С правками «Монтажной»</h2>
+  <p>Три колонки с фотографиями Doop. Прогресс и процент уменьшения видны на кадрах. Автоимена открываются в деталях.</p>
+  <a class="open" href="results/gallery/index.html">Открыть интерактивный прототип</a>
+  <a class="preview phone" href="review/gallery/360.png"><img src="review/gallery/360.png" alt="С правками «Монтажной», телефон 360 px"></a>
+  <a class="preview desktop" href="review/gallery/1280.png"><img src="review/gallery/1280.png" alt="С правками «Монтажной», ПК 1280 px"></a>
+  <p class="qa">На 360 × 780 px полностью видны 5 из 5 файлов и вся сводка. На ПК выбранный файл открывается справа. Восстановление доступа работает из сетки. <a href="review/gallery/check.json">Данные проверки</a></p>
+</article></div>
+</main>
+</body>
+</html>

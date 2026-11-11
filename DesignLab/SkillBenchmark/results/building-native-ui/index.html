@@ -1,0 +1,700 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f1f3f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151a24" media="(prefers-color-scheme: dark)">
+<title>Очередь сжатия — SmartCompressor</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #f1f3f7;
+    --surface: #fff;
+    --bar: #f8f9fc;
+    --ink: #191e2d;
+    --muted: #555f72;
+    --line: #e3e7ee;
+    --soft: #e7ebf2;
+    --blue: #224fc7;
+    --blue-soft: #edf2ff;
+    --green: #156649;
+    --green-soft: #e3f3e9;
+    --amber: #8b490b;
+    --amber-soft: #fff0dd;
+    --violet: #6342a0;
+    --violet-soft: #f2ecfe;
+    --shadow: 0 1px 2px #1325480b, 0 3px 12px #13254805;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #151a24;
+      --surface: #202735;
+      --bar: #1a202c;
+      --ink: #f2f5fb;
+      --muted: #b1bbcd;
+      --line: #343e50;
+      --soft: #2b3547;
+      --blue: #a7baff;
+      --blue-soft: #293961;
+      --green: #90e1bd;
+      --green-soft: #254637;
+      --amber: #ffc385;
+      --amber-soft: #503829;
+      --violet: #d3bdff;
+      --violet-soft: #41355d;
+      --shadow: 0 2px 12px #0002;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font-size: 15px; }
+  h1, h2, h3, p { margin: 0; }
+  button { font: inherit; cursor: pointer; color: inherit; }
+  button:disabled { cursor: default; opacity: .55; }
+  button:focus-visible, [tabindex="-1"]:focus-visible {
+    outline: 3px solid var(--blue);
+    outline-offset: 3px;
+  }
+  .defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+  .icon { width: 20px; height: 20px; flex: none; vertical-align: middle; }
+  .shell { width: min(100%, 1192px); margin-inline: auto; padding-inline: 36px; }
+  .app-bar {
+    padding-top: env(safe-area-inset-top);
+    background: var(--bar);
+    border-bottom: 1px solid var(--line);
+  }
+  .bar-row { min-height: 67px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 700; letter-spacing: -.35px; }
+  .brand-mark {
+    display: grid; place-items: center; width: 34px; height: 34px;
+    border-radius: 10px; background: #2858d7; color: #fff;
+    box-shadow: inset 0 1px 1px #ffffff54, 0 2px 4px #284fbd38;
+  }
+  .brand-mark .icon { width: 22px; height: 22px; }
+  .demo { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
+  .demo .icon { width: 16px; height: 16px; }
+  main.shell { padding-block: 32px max(36px, env(safe-area-inset-bottom)); }
+  .title-row { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 21px; }
+  h1 { font-size: clamp(32px, 4vw, 44px); line-height: 1.07; letter-spacing: -.048em; font-weight: 740; }
+  .subtitle { margin-top: 6px; color: var(--muted); font-size: 15px; }
+  .button {
+    min-height: 44px; padding: 8px 14px; border-radius: 11px;
+    border: 1px solid var(--line); background: var(--surface); font-weight: 650;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    transition: background .14s ease, border-color .14s ease;
+  }
+  .button .icon { width: 17px; height: 17px; }
+  @media (hover: hover) {
+    .button:hover:not(:disabled) { background: var(--soft); }
+  }
+
+  .summary { display: grid; grid-template-columns: 1.17fr 1fr; gap: 14px; }
+  .hero {
+    position: relative; isolation: isolate; overflow: hidden;
+    min-height: 165px; display: flex; flex-direction: column; justify-content: center;
+    padding: 19px 24px 21px; border-radius: 21px;
+    color: #fff; background: linear-gradient(119deg, #244ecc 12%, #2e63eb 100%);
+    box-shadow: 0 3px 12px #224fc729, inset 0 1px 0 #ffffff2b;
+  }
+  .hero-art { position: absolute; z-index: -1; right: 0; top: 0; width: min(58%, 340px); height: 100%; mask-image: linear-gradient(to right, transparent, #000 19%); }
+  .hero-label { font-size: 14px; color: #edf2ff; font-weight: 650; }
+  .hero-value { display: flex; align-items: baseline; gap: 8px; font-variant-numeric: tabular-nums; }
+  .hero-number { font-size: clamp(47px, 6.1vw, 62px); font-weight: 730; line-height: 1.07; letter-spacing: -.056em; }
+  .hero-unit { font-size: 24px; font-weight: 660; letter-spacing: -.04em; }
+  .hero-note { margin-top: 6px; display: flex; gap: 6px; align-items: center; color: #edf2ff; font-size: 13px; }
+  .hero-note .icon { width: 16px; height: 16px; }
+  .forecast {
+    display: grid; grid-template-columns: 1fr 1fr; align-items: stretch; margin: 0;
+    padding: 18px 0; border: 1px solid var(--line); border-radius: 21px;
+    background: var(--surface); box-shadow: var(--shadow);
+  }
+  .metric { display: flex; flex-direction: column; justify-content: center; gap: 7px; padding-inline: 20px; }
+  .metric + .metric { border-left: 1px solid var(--line); }
+  .metric dt { color: var(--muted); display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 1.2; }
+  .metric dt .icon { color: var(--blue); width: 16px; height: 16px; }
+  .metric dd { margin: 0; font-size: clamp(21px, 3vw, 29px); line-height: 1.15; font-weight: 700; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+  .metric .metric-note { color: var(--muted); font-size: 12px; line-height: 1.28; font-weight: 400; letter-spacing: 0; }
+
+  .queue-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 24px 0 17px; }
+  .filters { padding: 3px; border-radius: 12px; background: var(--soft); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: min(100%, 455px); }
+  .filter {
+    position: relative; background: transparent; border: 1px solid transparent;
+    border-radius: 9px; padding: 5px 8px; min-height: 44px;
+    font-size: 13px; font-weight: 620; color: var(--muted); white-space: nowrap;
+    transition: background .14s ease, color .14s ease;
+  }
+  .filter-count { margin-left: 3px; color: var(--amber); font-size: .84em; font-variant-numeric: tabular-nums; font-weight: 730; }
+  .filter[aria-pressed="true"] { background: var(--surface); color: var(--ink); border-color: var(--line); box-shadow: var(--shadow); }
+  @media (hover: hover) {
+    .filter:hover { color: var(--ink); }
+  }
+  .file-count { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+  .queue { display: grid; grid-template-columns: 1.08fr 1fr; gap: 21px 16px; align-items: start; }
+  .queue.single, .saved-section, .empty { grid-column: 1 / -1; }
+  .queue.single { grid-template-columns: 1fr; }
+  .section { min-width: 0; }
+  .section-title { display: flex; align-items: center; gap: 8px; margin: 0 0 9px 2px; }
+  .section-title h2 { font-size: 19px; line-height: 1.3; letter-spacing: -.022em; font-weight: 720; }
+  .count {
+    display: inline-grid; place-items: center; min-width: 21px; height: 21px;
+    padding-inline: 4px; border-radius: 7px; color: var(--muted); background: var(--soft);
+    font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums;
+  }
+  .section-card, .saved-card, .empty {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 18px; box-shadow: var(--shadow);
+  }
+  .saved-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+  .file { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px; }
+  .file + .file { border-top: 1px solid var(--line); }
+  .file-art {
+    width: 72px; height: 64px; position: relative; align-self: start;
+    border-radius: 11px; overflow: hidden; background: var(--soft);
+  }
+  .artwork { display: block; width: 100%; height: 100%; }
+  .play-mark {
+    position: absolute; bottom: 4px; right: 4px; background: #182036d9;
+    color: #fff; padding: 3px; border-radius: 4px; width: 16px; height: 16px;
+  }
+  .file-body { min-width: 0; }
+  .file-name { font-size: 15px; line-height: 1.25; font-weight: 710; overflow-wrap: anywhere; }
+  .meta { margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.25; font-variant-numeric: tabular-nums; }
+  .meta .icon { width: 14px; height: 14px; vertical-align: -.19em; margin-right: 3px; }
+  .reason { margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.33; }
+  .tag {
+    display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 2px 7px;
+    background: var(--soft); color: var(--muted); border-radius: 7px; font-size: 12px; font-weight: 650;
+    line-height: 1.15; text-align: left;
+  }
+  .tag .icon { width: 13px; height: 13px; }
+  .tag-active { background: var(--blue-soft); color: var(--blue); }
+  .tag-ready { background: var(--violet-soft); color: var(--violet); }
+  .tag-blocked { background: var(--amber-soft); color: var(--amber); }
+  .tag-saved { background: var(--green-soft); color: var(--green); }
+  .action-status { margin-top: 6px; }
+  .action-file { min-height: 91px; }
+  .file-button { color: var(--blue); border-color: transparent; background: var(--blue-soft); padding-inline: 11px; font-size: 13px; line-height: 1.2; }
+  .action-file .reason { max-width: 29ch; }
+  .active-file { grid-template-columns: 72px minmax(0, 1fr); min-height: 101px; }
+  .active-status { display: flex; justify-content: space-between; align-items: center; gap: 5px; margin-top: 6px; }
+  .progress-value { font-size: 12px; font-weight: 730; color: var(--blue); font-variant-numeric: tabular-nums; }
+  progress {
+    display: block; width: 100%; height: 5px; margin-top: 6px;
+    appearance: none; border: 0; border-radius: 99px; background: var(--blue-soft); color: var(--blue);
+  }
+  progress::-webkit-progress-bar { border-radius: 99px; background: var(--blue-soft); }
+  progress::-webkit-progress-value { border-radius: 99px; background: var(--blue); transition: width .22s ease-out; }
+  progress::-moz-progress-bar { border-radius: 99px; background: var(--blue); }
+  .queued-file { min-height: 82px; }
+  .saved-card { min-height: 84px; }
+  .saved-card .tag { margin-top: 6px; }
+  .savings { display: grid; gap: 4px; text-align: right; color: var(--green); font-variant-numeric: tabular-nums; }
+  .savings strong { font-size: 17px; letter-spacing: -.02em; white-space: nowrap; }
+  .savings span { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .empty { padding: 26px 18px; display: grid; justify-items: center; gap: 10px; text-align: center; }
+  .empty h2 { font-size: 19px; }
+  .empty p { color: var(--muted); }
+  .queue.changed .section, .queue.changed .empty { animation: reveal .18s ease both; }
+  @keyframes reveal { from { opacity: .45; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+
+  dialog {
+    width: min(420px, calc(100% - 28px)); color: var(--ink); background: var(--surface);
+    border: 1px solid var(--line); border-radius: 21px; padding: 21px;
+    box-shadow: 0 18px 72px #08163342;
+  }
+  dialog[open] { animation: reveal .16s ease-out both; }
+  dialog::backdrop { background: #111b33a6; }
+  dialog h2 { font-size: 22px; letter-spacing: -.035em; }
+  dialog p { margin-top: 9px; color: var(--muted); line-height: 1.5; }
+  .dialog-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; margin-top: 20px; }
+  .primary { color: white; background: #2452ca; border-color: #2452ca; }
+  @media (hover: hover) { .primary:hover:not(:disabled) { background: #1940a8; } }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; border: 0;
+  }
+
+  @media (min-width: 871px) {
+    .queue:not(.single) .section:not(.saved-section) { display: flex; flex-direction: column; align-self: stretch; }
+    .queue:not(.single) .section-card { flex: 1; display: grid; grid-auto-rows: minmax(min-content, 1fr); }
+    .queue:not(.single) .section-card .file-art { align-self: center; }
+  }
+  @media (max-width: 870px) {
+    .shell { padding-inline: 24px; }
+    .queue { grid-template-columns: 1fr; gap: 18px; }
+    .summary { grid-template-columns: 1fr 1fr; }
+    .metric { padding-inline: 13px; }
+  }
+  @media (max-width: 600px) {
+    .shell {
+      padding-left: max(14px, env(safe-area-inset-left));
+      padding-right: max(14px, env(safe-area-inset-right));
+    }
+    .bar-row { min-height: 55px; }
+    .brand { font-size: 15px; gap: 7px; }
+    .brand-mark { width: 29px; height: 29px; border-radius: 8px; }
+    .brand-mark .icon { width: 19px; height: 19px; }
+    .demo { font-size: 11px; gap: 3px; }
+    .demo .icon { width: 13px; height: 13px; }
+    main.shell { padding-top: 21px; }
+    .title-row { margin-bottom: 15px; gap: 9px; align-items: center; }
+    h1 { font-size: clamp(27px, 7.9vw, 36px); }
+    .subtitle { font-size: 13px; }
+    .title-row .button { padding-inline: 9px; gap: 5px; font-size: 12px; }
+    .title-row .button .icon { width: 14px; height: 14px; }
+    .summary { grid-template-columns: 1fr; gap: 8px; }
+    .hero { min-height: 135px; border-radius: 17px; padding: 14px 17px 16px; }
+    .hero-number { font-size: 49px; }
+    .forecast { border-radius: 17px; padding: 10px 0; }
+    .metric { padding-inline: 15px; gap: 4px; display: grid; grid-template-rows: minmax(2.3em, auto) auto 1fr; }
+    .metric dt { font-size: 12px; }
+    .metric dt .icon { width: 14px; height: 14px; }
+    .metric dd { font-size: 23px; }
+    .metric .metric-note { font-size: 11px; }
+    .queue-bar { margin: 17px 0 14px; }
+    .filters { width: 100%; }
+    .filter { padding-inline: 3px; font-size: 12px; }
+    .file-count { display: none; }
+    .section-title h2 { font-size: 18px; }
+    .saved-grid { grid-template-columns: 1fr; gap: 8px; }
+    .file { grid-template-columns: 59px minmax(0, 1fr) auto; gap: 9px; padding: 10px; }
+    .file-art { width: 59px; height: 56px; }
+    .active-file { grid-template-columns: 59px minmax(0, 1fr); min-height: 91px; }
+    .queued-file { min-height: 76px; }
+    .file-name { font-size: 14px; }
+    .file-button { padding-inline: 8px; font-size: 12px; }
+    .tag { font-size: 11px; }
+    .action-file { grid-template-columns: 59px minmax(0, 1fr) auto; row-gap: 5px; }
+    .action-file .file-art { grid-row: 1 / span 2; }
+    .action-file .file-body { display: contents; }
+    .action-main { grid-column: 2 / -1; min-width: 0; }
+    .action-file .reason { grid-column: 2; margin-top: 0; }
+    .action-file .file-button { grid-column: 3; justify-self: end; min-height: 44px; }
+  }
+  @media (max-width: 345px) {
+    .title-row .button { font-size: 11px; }
+    .hero-art { opacity: .8; }
+    .metric { padding-inline: 11px; }
+    .metric dd { font-size: 21px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  }
+</style>
+</head>
+<body>
+<svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="rail-sky" x2="0%" y2="100%"><stop stop-color="#98d6e5"/><stop offset="1" stop-color="#f8dec1"/></linearGradient>
+    <linearGradient id="cat-wall" x2="100%" y2="100%"><stop stop-color="#eeb18e"/><stop offset="1" stop-color="#d58262"/></linearGradient>
+    <linearGradient id="summit-sky" x2="0%" y2="100%"><stop stop-color="#8495bd"/><stop offset="1" stop-color="#efe0d5"/></linearGradient>
+    <linearGradient id="cafe-light" x2="100%" y2="100%"><stop stop-color="#fae2ab"/><stop offset="1" stop-color="#9fadb0"/></linearGradient>
+    <linearGradient id="surf-sky" x2="0%" y2="100%"><stop stop-color="#9d87bc"/><stop offset="1" stop-color="#f6b395"/></linearGradient>
+    <linearGradient id="bridge-sky" x2="0%" y2="100%"><stop stop-color="#8191ad"/><stop offset="1" stop-color="#ced3df"/></linearGradient>
+  </defs>
+  <symbol id="logo" viewBox="0 0 24 24">
+    <path d="M5 3.5h14M5 20.5h14M12 5v5m-3-2 3 3 3-3m-3 11v-5m-3 2 3-3 3 3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8v.1"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M9 5v14m6-14v14" stroke-width="2.6"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="m9 5 11 7-11 7Z" fill="currentColor" stroke-width="1.5"/></symbol>
+  <symbol id="photo" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m3 16 5-5 4 4 3-3 6 5m-5-8v.1"/></symbol>
+  <symbol id="video" viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="3"/><path d="m15 10 6-3v10l-6-3"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="arrow-down" viewBox="0 0 24 24"><path d="M12 3v14m-5-5 5 5 5-5M5 21h14"/></symbol>
+  <symbol id="warning" viewBox="0 0 24 24"><path d="M10.3 4.9 3 18a1.4 1.4 0 0 0 1.2 2h15.6a1.4 1.4 0 0 0 1.2-2L13.7 4.9a2 2 0 0 0-3.4 0ZM12 9v4m0 3v.1"/></symbol>
+  <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+  <symbol id="rail" viewBox="0 0 112 90">
+    <rect width="112" height="90" fill="url(#rail-sky)"/>
+    <circle cx="25" cy="25" r="10" fill="#ffe1a2"/>
+    <path d="M0 46 16 40 24 43 47 36 71 41 86 37 112 39V90H0Z" fill="#74a2a1"/>
+    <path d="M0 49 30 45 65 46 112 41V90H0Z" fill="#458997"/>
+    <path d="M2 62h22m-13 8h26m33-20h35m-40 4h17m-28 7h30" fill="none" stroke="#b5d9d9" stroke-opacity=".65"/>
+    <path d="M0 86 112 58v32H0Z" fill="#546957"/>
+    <path d="M0 82 112 55m-112 33L112 62" stroke="#283c3f" stroke-width="3"/>
+    <path d="m17 65 63-15 8-1 10 4 2 6-83 20Z" fill="#a43e39"/>
+    <path d="m17 65 63-15 9-1 9 4 1 3-82 20Z" fill="#e77861"/>
+    <path d="m22 67 9-2v5l-9 2Zm15-4 9-2v5l-9 2Zm15-3 9-2v5l-9 2Zm15-4 9-2v5l-9 2Zm15-3 8-1 5 2-13 3Z" fill="#273e4d"/>
+    <path d="m18 76 80-19" stroke="#ffdbaa" stroke-width="1.3"/>
+  </symbol>
+  <symbol id="cat" viewBox="0 0 112 90">
+    <rect width="112" height="90" fill="url(#cat-wall)"/>
+    <path d="M0 62 112 49v41H0Z" fill="#a6514b"/>
+    <ellipse cx="55" cy="75" rx="44" ry="12" fill="#773c3e" opacity=".55"/>
+    <path d="M14 70c13 15 50 14 67 3l-6-17-42 1Z" fill="#b35d35"/>
+    <path d="M81 60c22-7 22 15-3 14" fill="none" stroke="#df884d" stroke-width="9" stroke-linecap="round"/>
+    <path d="M34 65c5-23 22-28 34-20 14 5 21 18 9 27-12 8-37 6-43-7Z" fill="#e99253"/>
+    <path d="M28 59 24 35l15 9 13-2 11-12 4 23c5 16-6 24-21 22-13-1-20-7-18-16Z" fill="#f3aa66"/>
+    <path d="m28 42 4 11 5-6m18-4 5-8 2 13" fill="#c96854"/>
+    <path d="M35 59q4 4 8 0m9 0q4 4 8-1m-13 4 3 2-3 2-2-2Z" fill="none" stroke="#613f35" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="m44 44 3 7 4-8m17 7 6 5m-2 3 6 4m-44 2-12-1m12 4-11 2m38-4 11-4m-10 7 12-1" fill="none" stroke="#a75837" stroke-width="1.3" stroke-linecap="round"/>
+    <path d="M77 10h20v30H77z" fill="#f6ceab" opacity=".76"/><path d="M77 24h20m-10-14v30" stroke="#d28f72"/>
+  </symbol>
+  <symbol id="summit" viewBox="0 0 112 90">
+    <rect width="112" height="90" fill="url(#summit-sky)"/>
+    <path d="m0 59 20-24 13 10 29-31 33 36 17-14v54H0Z" fill="#79879f"/>
+    <path d="m46 31 16-17 19 21-10-5-7 8-7-10Z" fill="#e9e5e4"/>
+    <path d="m0 53 20-9 27 18 19-12 46 18v22H0Z" fill="#5b737a"/>
+    <path d="m0 77 22-8 35-4 34 15 21-4v14H0Z" fill="#3d514d"/>
+    <path d="m43 90 15-18 11-2 12 3-11 4-7 13Z" fill="#cba988"/>
+    <g stroke="#262e34" stroke-width="2" stroke-linecap="round"><path d="m57 65-3 10m5-10 4 9m4-15-1 8m3-8 4 7"/></g>
+    <path d="m54 55 7-1 1 12-8 1Zm11-6h6l1 10-7 2Z" fill="#e6965d"/>
+    <circle cx="57" cy="51" r="3.2" fill="#273842"/><circle cx="68" cy="47" r="2.6" fill="#273842"/>
+  </symbol>
+  <symbol id="cafe" viewBox="0 0 112 90">
+    <rect width="112" height="90" fill="#663f3d"/>
+    <path d="M13 0h67v66H13Z" fill="url(#cafe-light)"/>
+    <path d="M17 51 34 33 50 46 60 24 79 32v34H17Z" fill="#647e80" opacity=".61"/>
+    <path d="M9 0v68m33-68v68M79 0v68M13 28h66M0 66h88" stroke="#704c45" stroke-width="4"/>
+    <path d="M95 0v15m-8 12 3-11h10l4 11Z" stroke="#dba368" stroke-width="2" fill="#ffe1a6"/>
+    <path d="M0 78q34-13 72-11l40 5v18H0Z" fill="#b37954"/>
+    <ellipse cx="61" cy="77" rx="26" ry="8" fill="#764c41" opacity=".55"/>
+    <ellipse cx="56" cy="75" rx="22" ry="6" fill="#e8c5a1"/>
+    <path d="M43 55h25l-4 17q-8 5-17 0Z" fill="#faf0d9"/>
+    <path d="M67 57c13-6 14 10-2 10" fill="none" stroke="#f9ebd5" stroke-width="2.7"/>
+    <ellipse cx="55.5" cy="55" rx="12.5" ry="4" fill="#75472c" stroke="#fff0d8" stroke-width="2"/>
+    <path d="M54 51q-4-4 1-7m5 7q4-4 0-7" fill="none" stroke="#fff1cd" stroke-width="1.2" stroke-linecap="round" opacity=".8"/>
+  </symbol>
+  <symbol id="surf" viewBox="0 0 112 90">
+    <rect width="112" height="90" fill="url(#surf-sky)"/>
+    <circle cx="74" cy="33" r="12" fill="#ffdc9d"/>
+    <path d="M0 47h112v43H0Z" fill="#526f9b"/>
+    <path d="M0 56q26-4 45 2t67-4m-112 10q25-4 39 3t73-5m-112 17q38-9 69-1t43-1" fill="none" stroke="#c3bbd6" stroke-width="2"/>
+    <path d="M0 80 10 38 26 23 44 25 55 34 64 63 49 67 43 50 30 43 22 49 17 74Z" fill="#624f6a"/>
+    <path d="M1 69 11 38 25 23l18 2 12 9-21-2-16 13-8 27Z" fill="#897084"/>
+    <path d="M64 90q22-22 48-25v25Z" fill="#353b55"/>
+    <path d="M67 48h15m-12 5h13m-12 6h9" stroke="#f9c28f" stroke-width="1.4" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="bridge" viewBox="0 0 112 90">
+    <rect width="112" height="90" fill="url(#bridge-sky)"/>
+    <path d="M0 47q13-12 31-8t31 6q24-9 50-13v58H0Z" fill="#a7b0be"/>
+    <path d="M0 65h112v25H0Z" fill="#697f94"/>
+    <path d="M0 72h112M9 81h42m20 0h35" stroke="#b5c0ca" opacity=".7"/>
+    <path d="M7 60 104 51M33 75V27l6-1v49m40-6V22l5-1v48M3 55q23-1 33-27 17 36 46-5 11 21 27 22" fill="none" stroke="#34485a" stroke-width="2.6"/>
+    <path d="M46 45v11m8-7v7m8-8v7m8-13v13m23-18v14m8-9v9M21 48v10" stroke="#46596a" stroke-width="1"/>
+    <path d="M0 84q26-9 55-1t57-2v9H0Z" fill="#cdd4dd" opacity=".58"/>
+  </symbol>
+</svg>
+<header class="app-bar">
+  <div class="shell bar-row">
+    <div class="brand">
+      <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#logo"/></svg></span>
+      SmartCompressor
+    </div>
+    <span class="demo"><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><use href="#info"/></svg>Демонстрация</span>
+  </div>
+</header>
+
+<main class="shell">
+  <div class="title-row">
+    <div>
+      <h1>Очередь</h1>
+      <p class="subtitle">Сжатие фото и видео</p>
+    </div>
+    <button class="button" type="button" id="pause-toggle"></button>
+  </div>
+
+  <section class="summary" aria-label="Сводка по очереди">
+    <div class="hero">
+      <svg class="hero-art" viewBox="0 0 330 165" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+        <defs>
+          <linearGradient id="art-fade" x1="0%" x2="100%">
+            <stop stop-color="#9cb5ff" stop-opacity="0"/>
+            <stop offset=".57" stop-color="#9cb5ff" stop-opacity=".72"/>
+            <stop offset="1" stop-color="#b4c7ff" stop-opacity=".28"/>
+          </linearGradient>
+          <linearGradient id="art-plane" x1="0%" x2="100%">
+            <stop stop-color="#b9cdff" stop-opacity="0"/>
+            <stop offset="1" stop-color="#b9cdff" stop-opacity=".32"/>
+          </linearGradient>
+        </defs>
+        <g transform="translate(10 -4) rotate(-18 236 84)" stroke="url(#art-fade)" stroke-linejoin="round">
+          <path d="M4 30H146c17 0 32 6 44 16l24 20c7 6 17 9 26 9h107v-16H244c-9 0-17-4-24-10l-24-19c-13-11-28-17-45-17H4Z" fill="url(#art-plane)"/>
+          <path d="M4 46H144c16 0 31 6 43 16l21 18c7 6 17 9 26 9h113v-14H240c-9 0-19-3-26-9l-24-20c-12-10-27-16-44-16H4Z" fill="url(#art-plane)"/>
+          <path d="M4 127H144c16 0 31-6 43-16l21-18c7-6 17-9 26-9h113v14H240c-9 0-19 3-26 9l-24 20c-12 10-27 16-44 16H4Z" fill="url(#art-plane)"/>
+          <path d="M4 143H146c17 0 32-6 44-16l24-20c7-6 17-9 26-9h107v16H244c-9 0-17 4-24 10l-24 19c-13 11-28 17-45 17H4Z" fill="url(#art-plane)"/>
+          <path d="M109 87h69m119 33 12 1m-3-13 13 1" fill="none" stroke-dasharray="2 5"/>
+        </g>
+      </svg>
+      <p class="hero-label">Экономия в сохранённых копиях</p>
+      <p class="hero-value"><strong id="saved-total" class="hero-number"></strong><span class="hero-unit">МБ</span></p>
+      <p class="hero-note"><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#check"/></svg><span id="saved-note"></span></p>
+    </div>
+    <dl class="forecast">
+      <div class="metric">
+        <dt><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#arrow-down"/></svg>Ещё можно сэкономить</dt>
+        <dd id="additional"></dd>
+        <dd class="metric-note">При сохранении копий</dd>
+      </div>
+      <div class="metric">
+        <dt><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#clock"/></svg>Осталось времени</dt>
+        <dd id="remaining"></dd>
+        <dd id="remaining-note" class="metric-note">Только сжатие</dd>
+      </div>
+    </dl>
+  </section>
+
+  <div class="queue-bar">
+    <div class="filters" role="group" aria-label="Фильтр очереди">
+      <button class="filter" type="button" data-filter="all" aria-pressed="true">Все</button>
+      <button class="filter" type="button" data-filter="work" aria-pressed="false">В работе</button>
+      <button class="filter" type="button" data-filter="action" aria-pressed="false">Действия<span class="filter-count" id="action-count"></span></button>
+      <button class="filter" type="button" data-filter="saved" aria-pressed="false">Сохранено</button>
+    </div>
+    <span id="file-count" class="file-count"></span>
+  </div>
+  <div id="queue" class="queue"></div>
+  <p class="sr-only">Файлы и результаты вымышлены. Кнопки изменяют состояние демонстрации.</p>
+  <p id="announcement" class="sr-only" role="status"></p>
+</main>
+
+<dialog id="dialog" aria-labelledby="dialog-title" aria-describedby="dialog-detail">
+  <h2 id="dialog-title"></h2>
+  <p id="dialog-detail"></p>
+  <div class="dialog-actions">
+    <form method="dialog"><button class="button" type="submit" autofocus>Отмена</button></form>
+    <button class="button primary" type="button" id="confirm"></button>
+  </div>
+</dialog>
+
+<script>
+  const files = [
+    {id: 'rail', name: 'Поезд у моря', type: 'video', duration: '0:42', before: 192, after: 72, state: 'active', total: 170, seconds: 65, destination: 'device'},
+    {id: 'cat', name: 'Рыжий на ковре', type: 'photo', before: 12, after: 4, state: 'queued', total: 35, seconds: 35, destination: 'device'},
+    {id: 'cafe', name: 'Кофе у окна', type: 'photo', before: 34, after: 12, state: 'ready', destination: 'device'},
+    {id: 'summit', name: 'Тропа к вершине', type: 'video', duration: '0:28', before: 78, after: 36, state: 'blocked', destination: 'pc'},
+    {id: 'surf', name: 'Закат у скал', type: 'video', duration: '0:31', before: 127, after: 45, state: 'saved', destination: 'device'},
+    {id: 'bridge', name: 'Мост в тумане', type: 'photo', before: 52, after: 16, state: 'saved', destination: 'pc'}
+  ];
+
+  const sections = {
+    work: { title: 'В работе', states: ['active', 'queued'], empty: 'Сжатие завершено' },
+    action: { title: 'Требуют действия', states: ['ready', 'blocked'], empty: 'Действий нет' },
+    saved: { title: 'Сохранено', states: ['saved'], empty: 'Сохранённых копий пока нет' }
+  };
+
+  const queue = document.querySelector('#queue');
+  const pauseToggle = document.querySelector('#pause-toggle');
+  const filters = [...document.querySelectorAll('.filter')];
+  const dialog = document.querySelector('#dialog');
+  const confirm = document.querySelector('#confirm');
+  const announcement = document.querySelector('#announcement');
+  let filter = 'all';
+  let paused = false;
+  let pendingFile = null;
+
+  const icon = (name, className = 'icon') => '<svg class="' + className + '" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><use href="#' + name + '"/></svg>';
+  const size = number => number + '\u00a0МБ';
+  const savings = file => file.before - file.after;
+  const progressPercent = file => Math.round((1 - file.seconds / file.total) * 100);
+  const getFiles = key => files.filter(file => sections[key].states.includes(file.state));
+
+  function announce(message) {
+    announcement.textContent = message;
+  }
+
+  function updateSummary() {
+    const saved = getFiles('saved');
+    const work = getFiles('work');
+    const seconds = work.reduce((sum, file) => sum + file.seconds, 0);
+    const remainingTime = seconds >= 60
+      ? Math.floor(seconds / 60) + '\u00a0мин ' + (seconds % 60) + '\u00a0с'
+      : seconds + '\u00a0с';
+    document.querySelector('#saved-total').textContent = saved.reduce((sum, file) => sum + savings(file), 0);
+    const ending = saved.length === 1 ? ' копия сохранена' : saved.length >= 2 && saved.length <= 4 ? ' копии сохранены' : ' копий сохранено';
+    document.querySelector('#saved-note').textContent = saved.length + ending;
+    const additional = files.filter(file => file.state !== 'saved').reduce((sum, file) => sum + savings(file), 0);
+    document.querySelector('#additional').textContent = additional ? '≈\u00a0' + size(additional) : size(0);
+    document.querySelector('#remaining').textContent = !seconds ? 'Готово' : paused ? 'Пауза' : '≈\u00a0' + remainingTime;
+    document.querySelector('#remaining-note').textContent = !seconds ? 'Сжатие завершено' : paused ? 'Осталось ≈ ' + remainingTime : 'Только сжатие';
+  }
+
+  function updatePause() {
+    pauseToggle.disabled = getFiles('work').length === 0;
+    pauseToggle.innerHTML = paused ? icon('play') + 'Продолжить' : icon('pause') + 'Пауза';
+  }
+
+  function art(file) {
+    const image = '<svg class="artwork" viewBox="0 0 112 90" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><use href="#' + file.id + '"/></svg>';
+    return '<div class="file-art">' + image + (file.type === 'video' ? icon('play', 'play-mark') : '') + '</div>';
+  }
+
+  function identity(file) {
+    const type = file.type === 'video' ? 'Видео\u00a0·\u00a0' + file.duration : 'Фото';
+    return '<h3 class="file-name">' + file.name + '</h3><p class="meta">' + icon(file.type) + type + ' · ' + size(file.before) + '</p>';
+  }
+
+  function badge(label, glyph, style = '') {
+    return '<span class="tag ' + style + '">' + icon(glyph) + label + '</span>';
+  }
+
+  function renderFile(file) {
+    const heading = identity(file);
+    const thumb = art(file);
+    if (file.state === 'active') {
+      const progress = progressPercent(file);
+      const activeBadge = paused ? badge('На паузе', 'pause') : badge('Сжимается', 'logo', 'tag-active');
+      return '<article class="file active-file">' + thumb + '<div class="file-body">' + heading +
+        '<div class="active-status"><span id="active-badge">' + activeBadge + '</span><span id="progress-value" class="progress-value" aria-hidden="true">' + progress + '%</span></div>' +
+        '<progress id="compression-progress" max="100" value="' + progress + '" aria-label="Сжатие: ' + file.name + '"></progress></div></article>';
+    }
+
+    if (file.state === 'queued') {
+      return '<article class="file queued-file">' + thumb + '<div class="file-body">' + heading + '</div>' + badge('В очереди', 'clock') + '</article>';
+    }
+
+    if (file.state === 'saved') {
+      const target = file.destination === 'pc' ? 'На компьютере' : 'На устройстве';
+      return '<article class="file saved-card">' + thumb + '<div class="file-body">' + heading +
+        badge(target, 'check', 'tag-saved') + '</div><div class="savings"><strong>−' + size(savings(file)) +
+        '</strong><span>Копия ' + size(file.after) + '</span></div></article>';
+    }
+
+    let status, reason, action, statusIcon, style;
+    if (file.state === 'blocked') {
+      status = 'Передача приостановлена';
+      reason = 'Компьютер не в сети.';
+      action = 'Подключить ПК';
+      statusIcon = 'warning';
+      style = 'tag-blocked';
+    } else if (file.destination === 'pc') {
+      status = 'Ждёт передачи';
+      reason = 'Компьютер в сети. Копия ' + size(file.after) + '.';
+      action = 'Передать';
+      statusIcon = 'save';
+      style = 'tag-ready';
+    } else {
+      status = 'Ждёт сохранения';
+      reason = 'Сжатая копия ' + size(file.after) + '.';
+      action = 'Сохранить';
+      statusIcon = 'save';
+      style = 'tag-ready';
+    }
+    return '<article class="file action-file">' + thumb + '<div class="file-body"><div class="action-main">' + heading +
+      '<div class="action-status">' + badge(status, statusIcon, style) + '</div></div><p class="reason">' + reason + '</p></div>' +
+      '<button class="button file-button" type="button" data-file="' + file.id +
+      '" aria-label="' + action + ' — ' + file.name + '">' + action + '</button></article>';
+  }
+
+  function renderSection(key) {
+    const items = getFiles(key);
+    if (!items.length) return '';
+    const saved = key === 'saved';
+    return '<section class="section' + (saved ? ' saved-section' : '') + '" aria-labelledby="heading-' + key + '">' +
+      '<div class="section-title"><h2 id="heading-' + key + '">' + sections[key].title + '</h2><span class="count" aria-label="Файлов: ' + items.length + '">' + items.length + '</span></div>' +
+      '<div class="' + (saved ? 'saved-grid' : 'section-card') + '">' + items.map(renderFile).join('') + '</div></section>';
+  }
+
+  function renderQueue(animate = false) {
+    const selected = filter === 'all' ? Object.keys(sections) : [filter];
+    const rendered = selected.map(renderSection).join('');
+    const visibleCount = filter === 'all' ? files.length : getFiles(filter).length;
+    const noun = visibleCount === 1 ? 'файл' : visibleCount >= 2 && visibleCount <= 4 ? 'файла' : 'файлов';
+    document.querySelector('#file-count').textContent = visibleCount + ' ' + noun;
+    const actionCount = getFiles('action').length;
+    document.querySelector('#action-count').textContent = actionCount ? ' ' + actionCount : '';
+    queue.classList.toggle('single', filter !== 'all');
+    queue.classList.toggle('changed', animate);
+    queue.innerHTML = rendered || '<section class="empty"><h2>' + sections[filter].empty +
+      '</h2><button class="button" type="button" data-show-all>Показать все</button></section>';
+  }
+
+  function selectFilter(key) {
+    filter = key;
+    filters.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.filter === filter)));
+    renderQueue(true);
+  }
+
+  function openAction(file) {
+    pendingFile = file;
+    const pc = file.destination === 'pc';
+    const blocked = file.state === 'blocked';
+    const title = blocked ? 'Подключить компьютер?' : pc ? 'Передать копию?' : 'Сохранить копию?';
+    const explanation = blocked
+      ? 'В демонстрации компьютер станет доступен. После этого можно подтвердить передачу.'
+      : 'В демонстрации копия «' + file.name + '» (' + size(file.after) + ') будет отмечена как сохранённая ' +
+        (pc ? 'на компьютере.' : 'на устройстве.');
+    document.querySelector('#dialog-title').textContent = title;
+    document.querySelector('#dialog-detail').textContent = explanation;
+    confirm.textContent = blocked ? 'Подключить в демо' : pc ? 'Передать в демо' : 'Сохранить в демо';
+    dialog.showModal();
+  }
+
+  filters.forEach(button => button.addEventListener('click', () => selectFilter(button.dataset.filter)));
+
+  queue.addEventListener('click', event => {
+    const action = event.target.closest('[data-file]');
+    if (action) openAction(files.find(file => file.id === action.dataset.file));
+    if (event.target.closest('[data-show-all]')) {
+      selectFilter('all');
+      filters[0].focus();
+    }
+  });
+
+  confirm.addEventListener('click', () => {
+    const file = pendingFile;
+    if (!file) return;
+    const connected = file.state === 'blocked';
+    file.state = connected ? 'ready' : 'saved';
+    dialog.close();
+    pendingFile = null;
+    renderQueue(true);
+    updateSummary();
+    const next = queue.querySelector('[data-file="' + file.id + '"]') ?? filters.find(button => button.dataset.filter === filter);
+    next.focus();
+    announce(connected ? 'Компьютер доступен. Копия ждёт передачи.' : 'Копия «' + file.name + '» отмечена как сохранённая.');
+  });
+
+  dialog.addEventListener('close', () => {
+    if (!dialog.open) pendingFile = null;
+  });
+
+  pauseToggle.addEventListener('click', () => {
+    paused = !paused;
+    updatePause();
+    updateSummary();
+    const activeBadge = document.querySelector('#active-badge');
+    if (activeBadge) {
+      activeBadge.innerHTML = paused ? badge('На паузе', 'pause') : badge('Сжимается', 'logo', 'tag-active');
+    }
+    announce(paused ? 'Демонстрация сжатия приостановлена.' : 'Демонстрация сжатия продолжается.');
+  });
+
+  updatePause();
+  updateSummary();
+  renderQueue();
+
+  setInterval(() => {
+    if (paused || dialog.open) return;
+    const active = files.find(file => file.state === 'active');
+    if (!active) return;
+
+    active.seconds = Math.max(0, active.seconds - 2);
+    if (active.seconds === 0) {
+      const focusedFile = document.activeElement.dataset.file;
+      active.state = 'ready';
+      const next = files.find(file => file.state === 'queued');
+      if (next) next.state = 'active';
+      const restorePause = document.activeElement === pauseToggle;
+      renderQueue(true);
+      updatePause();
+      if (focusedFile) queue.querySelector('[data-file="' + focusedFile + '"]')?.focus();
+      if (restorePause && pauseToggle.disabled) filters.find(button => button.dataset.filter === filter).focus();
+      announce('Сжатие файла «' + active.name + '» завершено. Копия ждёт сохранения.');
+    } else {
+      const progress = document.querySelector('#compression-progress');
+      if (progress) {
+        progress.value = progressPercent(active);
+        document.querySelector('#progress-value').textContent = progress.value + '%';
+      }
+    }
+    updateSummary();
+  }, 2000);
+</script>
+</body>
+</html>

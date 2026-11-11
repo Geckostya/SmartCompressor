@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Очередь SmartCompressor · Astra Medium</title>
+<style>
+*{box-sizing:border-box}
+:root{color:#232520;background:#f5f5ef;font:16px/1.5 system-ui,sans-serif}
+body{margin:0}
+main{max-width:1660px;margin:auto;padding:clamp(16px,3.3vw,56px)}
+header{max-width:66ch}
+h1{font-size:clamp(28px,4vw,49px);line-height:1.08;letter-spacing:-.04em;margin:0 0 14px}
+header p,article p{color:#494e44}
+a{color:#23554a;text-underline-offset:4px}
+fieldset{border:0;padding:0;margin:26px 0 16px}
+legend{font-weight:650;margin-bottom:5px}
+fieldset label{display:inline-flex;gap:6px;align-items:center;margin-right:16px;min-height:32px}
+input{accent-color:#23554a}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,218px),1fr));gap:16px}
+article{min-width:0;border-top:1px solid #bfc4b8;padding:14px 0 18px;display:flex;flex-direction:column}
+h2{font-size:19px;line-height:1.15;margin:0;overflow-wrap:anywhere}
+article p{font-size:14px;margin:9px 0 12px;min-height:4.5em}
+.shot{display:block;overflow:hidden;border:1px solid #bfc4b8;border-radius:8px;background:#e7e9e0;margin-top:auto}
+img{display:block;width:100%;height:100%;object-fit:cover;object-position:top}
+.phone{aspect-ratio:360/780}
+.desktop{aspect-ratio:1280/900;display:none}
+main:has(#pc:checked) .cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,410px),1fr))}
+main:has(#pc:checked) .phone{display:none}
+main:has(#pc:checked) .desktop{display:block}
+.prototype{display:block;margin-top:10px;font-weight:650}
+:focus-visible{outline:2px solid #23554a;outline-offset:4px}
+</style>
+<main>
+<header>
+<h1>Очередь SmartCompressor</h1>
+<p>Пять самостоятельных вариантов на Astra Medium с общим брифом. Нажмите на снимок, чтобы открыть его целиком.</p>
+<p><a href="BRIEF.md">Общий бриф</a> · <a href="README.md">Сравнение и проверка</a></p>
+</header>
+<fieldset><legend>Компоновка</legend><label><input type="radio" name="width" id="phone" checked> Телефон</label><label><input type="radio" name="width" id="pc"> ПК</label></fieldset>
+<div class="cards">
+  <article>
+    <h2>Building Native UI</h2>
+    <p>Крупные иллюстрации сбоку, сохранение на устройство и ПК доступны прямо в карточке. На 360 px карточки высокие, имена видны в каждой.</p>
+    <a class="shot phone" href="review/building-native-ui/360.png"><img src="review/building-native-ui/360.png" alt="Building Native UI при ширине 360 px"></a>
+    <a class="shot desktop" href="review/building-native-ui/1280.png"><img src="review/building-native-ui/1280.png" alt="Building Native UI при ширине 1280 px"></a>
+    <a class="prototype" href="results/building-native-ui/index.html">Открыть прототип ↗</a>
+  </article>
+  <article>
+    <h2>Impeccable</h2>
+    <p>Настоящие фотографии и тонкие разделители делают очередь ближе к галерее. Заблокированный файл стоит выше обычного ожидания. Сводка на ПК вынесена вправо.</p>
+    <a class="shot phone" href="review/impeccable/360.png"><img src="review/impeccable/360.png" alt="Impeccable при ширине 360 px"></a>
+    <a class="shot desktop" href="review/impeccable/1280.png"><img src="review/impeccable/1280.png" alt="Impeccable при ширине 1280 px"></a>
+    <a class="prototype" href="results/impeccable/index.html">Открыть прототип ↗</a>
+  </article>
+  <article>
+    <h2>Emil Design Eng</h2>
+    <p>Спокойный список с заметным процентом экономии. Сводка и пояснения занимают много места, а блокировка стоит после обычного ожидания.</p>
+    <a class="shot phone" href="review/emil-design-eng/360.png"><img src="review/emil-design-eng/360.png" alt="Emil Design Eng при ширине 360 px"></a>
+    <a class="shot desktop" href="review/emil-design-eng/1280.png"><img src="review/emil-design-eng/1280.png" alt="Emil Design Eng при ширине 1280 px"></a>
+    <a class="prototype" href="results/emil-design-eng/index.html">Открыть прототип ↗</a>
+  </article>
+  <article>
+    <h2>Better Design</h2>
+    <p>Фотографии и тёмный экран выглядят цельно. На телефоне сводка занимает почти 250 px, а блокировка идёт после обычного ожидания.</p>
+    <a class="shot phone" href="review/better-design/360.png"><img src="review/better-design/360.png" alt="Better Design при ширине 360 px"></a>
+    <a class="shot desktop" href="review/better-design/1280.png"><img src="review/better-design/1280.png" alt="Better Design при ширине 1280 px"></a>
+    <a class="prototype" href="results/better-design/index.html">Открыть прототип ↗</a>
+  </article>
+  <article>
+    <h2>Без скилла</h2>
+    <p>Статус, процент и полоса прогресса встроены в превью. На ПК получилась сетка, на телефоне большие карточки вытеснили очередь за первый экран.</p>
+    <a class="shot phone" href="review/no-skill/360.png"><img src="review/no-skill/360.png" alt="Без скилла при ширине 360 px"></a>
+    <a class="shot desktop" href="review/no-skill/1280.png"><img src="review/no-skill/1280.png" alt="Без скилла при ширине 1280 px"></a>
+    <a class="prototype" href="results/no-skill/index.html">Открыть прототип ↗</a>
+  </article></div>
+</main>
+</html>

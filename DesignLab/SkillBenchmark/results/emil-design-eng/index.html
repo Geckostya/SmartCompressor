@@ -1,0 +1,535 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Очередь сжатия · SmartCompressor</title>
+<style>
+:root{
+  color-scheme:light;
+  --bg:#f4f5f0;--paper:#fff;--ink:#1c2924;--muted:#56665e;--line:#dce2da;
+  --forest:#163b2d;--lime:#d7ef9c;--amber-bg:#fbf2e5;--amber-border:#eddbc1;--amber:#76421b;
+  --ease-out:cubic-bezier(.23,1,.32,1);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2,h3,p,ul{margin:0}
+button{font:inherit}
+svg{display:block}
+[hidden]{display:none!important}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.topbar{border-bottom:1px solid var(--line);background:#fafbf7}
+.topbar-inner,.workspace{width:min(1192px,calc(100% - 88px));margin-inline:auto}
+.topbar-inner{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:68px}
+.brand,.demo-label{display:flex;align-items:center}
+.brand{gap:11px;font-weight:700;font-size:16px;letter-spacing:-.32px}
+.brand-mark{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--forest);color:var(--lime)}
+.brand-mark .icon{width:23px;height:23px}
+.demo-label{gap:7px;color:#45574d;background:#edf0e9;border:1px solid #e3e8df;padding:4px 9px;border-radius:6px;font-size:12px;font-weight:600;white-space:nowrap}
+.demo-label .icon{width:14px;height:14px}
+.workspace{padding-block:32px 28px}
+.intro{display:flex;justify-content:space-between;align-items:end;gap:16px;margin-bottom:23px}
+h1{font-size:clamp(32px,4.2vw,48px);line-height:1.08;letter-spacing:-.052em;font-weight:740}
+.intro p{margin-top:7px;color:var(--muted);font-size:14px}
+.button{display:inline-flex;justify-content:center;align-items:center;gap:7px;min-height:44px;padding:8px 13px;border:1px solid transparent;border-radius:9px;background:#eef1eb;color:var(--ink);font-weight:650;font-size:13px;line-height:1.2;text-align:center;cursor:pointer;touch-action:manipulation;transition:transform 135ms var(--ease-out)}
+.button .icon{width:17px;height:17px}
+.button:active{transform:scale(.97)}
+:root[data-input="keyboard"] .button{transition:none}
+:root[data-input="keyboard"] .button:active{transform:none}
+.button:focus-visible,h2[tabindex]:focus-visible{outline:2px solid #367047;outline-offset:3px}
+.step{border-color:#d7dfd4;background:#fafbf7}
+.primary{background:var(--forest);color:white}
+.warning-button{background:#fff9f0;color:#633918;border-color:#e5ccad}
+@media (hover:hover) and (pointer:fine){
+  .step:hover,.secondary:hover{background:#e8eee4}
+  .primary:hover{background:#24543f}
+  .warning-button:hover{background:#f6e7d2}
+}
+.dashboard{display:grid;grid-template-columns:minmax(0,1.56fr) minmax(0,1fr);gap:22px}
+.overview{margin-bottom:28px}
+.impact,.forecast,.card{border-radius:16px}
+.impact{background:var(--forest);color:#fbfff2;min-height:162px;padding:22px 25px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.9fr);align-items:center;gap:23px;border:1px solid #1a3a2e}
+.impact h2{font-size:14px;line-height:1.3;font-weight:600;color:#e2eddd}
+.total{font-size:clamp(42px,4.7vw,65px);font-weight:710;line-height:1.05;letter-spacing:-.07em;color:#f5fbea;white-space:nowrap;font-variant-numeric:tabular-nums;margin:4px 0 5px}
+.total small{font-size:.47em;letter-spacing:-.045em;font-weight:620;color:#e3eddc}
+.impact-caption{font-size:13px;color:#c5d8ca}
+.bar-chart{display:grid;gap:12px}
+.bar-label{display:flex;justify-content:space-between;gap:6px;color:#e0ecdd;font-size:12px;font-variant-numeric:tabular-nums;margin-bottom:5px}
+.bar-label strong{font-weight:650;white-space:nowrap}
+.bar-track{height:9px;border-radius:3px;background:#27503e;overflow:hidden}
+.bar-track span{display:block;width:100%;height:100%;border-radius:3px;background:#719381;transform-origin:left}
+.bar-track .after{background:var(--lime)}
+.forecast{display:grid;grid-template-columns:1fr 1fr;align-items:stretch;background:var(--paper);border:1px solid var(--line);padding:20px 0}
+.metric{display:flex;flex-direction:column;justify-content:center;padding:0 19px;min-width:0}
+.metric+.metric{border-left:1px solid var(--line)}
+.metric .icon{color:#3c664d;width:21px;height:21px;margin-bottom:7px}
+.metric h2{font-size:12px;line-height:1.25;font-weight:600;color:var(--muted);margin-bottom:3px}
+.metric-value{font-size:clamp(22px,2.6vw,34px);font-weight:700;line-height:1.1;letter-spacing:-.055em;white-space:nowrap;font-variant-numeric:tabular-nums}
+.metric-value small{font-weight:620;font-size:.63em;letter-spacing:-.045em}
+.stack{display:grid;align-content:start;gap:21px;min-width:0}
+.section-head{display:flex;align-items:center;gap:8px;margin:0 0 9px}
+.section-head h2{font-size:18px;line-height:1.2;font-weight:720;letter-spacing:-.022em}
+.count{border:1px solid #dce4db;background:#eaf0e7;color:#42604d;border-radius:7px;min-width:23px;text-align:center;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;padding:1px 4px}
+.card{background:var(--paper);border:1px solid var(--line);padding:13px}
+.current{display:grid;grid-template-columns:133px minmax(0,1fr);gap:15px;align-items:center}
+.thumb{position:relative;overflow:hidden;aspect-ratio:1.26;border-radius:8px;background:#d9e5dc;flex:none}
+.thumb>svg:first-child{width:100%;height:100%}
+.thumb-time{position:absolute;bottom:5px;right:5px;border-radius:3px;background:#17231edc;color:white;font-size:9px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1;padding:3px 4px}
+.thumb.small{width:66px;height:54px}
+.current .thumb-time{font-size:10px}
+.current-copy,.row-copy{min-width:0}
+.file-title{font-size:15px;font-weight:700;line-height:1.2;letter-spacing:-.015em;overflow-wrap:anywhere}
+.current .file-title{font-size:18px}
+.file-meta{font-size:12px;color:var(--muted);margin-top:3px}
+.current-meta{margin-bottom:10px}
+.status{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:670;color:#416050}
+.status .icon{width:14px;height:14px}
+.status.active{color:#315f43}
+.status.pending{color:#525a44}
+.progress-line{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.progress-number{font-size:13px;font-weight:730;color:#315f43;font-variant-numeric:tabular-nums;white-space:nowrap}
+.progress{position:relative;background:#e5eee4;height:7px;border-radius:4px;overflow:hidden}
+.progress>span{display:block;background:#4d8660;border-radius:4px;height:100%;width:100%;transform-origin:left}
+.progress-note{margin-top:4px;color:var(--muted);font-size:11px}
+.queue-list,.saved-list,.pending-list,.blocked-list{list-style:none;padding:0}
+.row{display:grid;grid-template-columns:66px minmax(0,1fr) auto;align-items:center;gap:10px;min-width:0}
+.waiting .row{padding:9px 12px}
+.row+.row{border-top:1px solid #e6ebe3}
+.group{padding:0 12px}
+.group .row{padding:9px 0}
+.pending-list,.blocked-list{display:grid;gap:8px}
+.pending-card{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center}
+.pending-card .row{grid-template-columns:66px minmax(0,1fr)}
+.pending-card .status{margin-top:4px}
+.blocked{display:grid;grid-template-columns:66px minmax(0,1fr) auto;align-items:center;gap:11px;background:var(--amber-bg);border-color:var(--amber-border)}
+.blocked .status{color:var(--amber);margin-bottom:3px}
+.blocked .file-meta{color:#695542}
+.saved-value{text-align:right;font-weight:750;color:#2d6142;font-size:15px;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.saved-value small{display:block;color:var(--muted);font-size:10px;letter-spacing:0;font-weight:600}
+.empty{padding:12px 13px;border:1px dashed #cbd8cb;border-radius:11px;color:var(--muted);font-size:13px;background:#f8faf6}
+.footer{margin-top:20px;padding-top:12px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+dialog{width:min(420px,calc(100% - 32px));max-height:calc(100% - 32px);border:1px solid var(--line);border-radius:17px;padding:22px;color:var(--ink);background:white;box-shadow:0 18px 65px #102e2433}
+dialog::backdrop{background:#10271d66}
+dialog[open]{opacity:1;transform:scale(1);transition:opacity 185ms var(--ease-out),transform 185ms var(--ease-out)}
+@starting-style{dialog[open]{opacity:0;transform:scale(.97)}}
+:root[data-input="keyboard"] dialog[open]{transition:none}
+.dialog-title{font-size:23px;font-weight:720;letter-spacing:-.035em;line-height:1.18}
+.dialog-text{margin-top:10px;color:var(--muted)}
+.dialog-actions{display:flex;flex-wrap:wrap;justify-content:end;gap:8px;margin-top:19px}
+@media(prefers-reduced-motion:reduce){.button,dialog[open]{transition:none}.button:active{transform:none}}
+@media(max-width:1000px){
+  .topbar-inner,.workspace{width:calc(100% - 56px)}
+  .dashboard{gap:16px;grid-template-columns:minmax(0,1.43fr) minmax(0,1fr)}
+  .impact{padding-inline:18px;gap:14px}
+  .metric{padding-inline:13px}
+  .pending-card{grid-template-columns:minmax(0,1fr)}
+  .pending-card .button{justify-self:end}
+}
+@media(max-width:850px){
+  .metric h2{min-height:2.5em;align-content:end}
+  .blocked{grid-template-columns:66px minmax(0,1fr)}
+  .blocked .button{grid-column:2;justify-self:start}
+  .waiting-row .status{grid-column:2;margin-top:-5px}
+}
+@media(max-width:730px){
+  .topbar-inner,.workspace{width:min(560px,calc(100% - 36px))}
+  .topbar-inner{min-height:60px}
+  .workspace{padding-top:24px}
+  .intro{margin-bottom:15px}
+  .dashboard{grid-template-columns:minmax(0,1fr);gap:12px}
+  .overview{margin-bottom:20px}
+  .impact{min-height:131px}
+  .forecast{padding-block:12px}
+  .metric{padding-inline:16px}
+  .metric .icon{display:none}
+  .metric-value{font-size:27px}
+  .flow{gap:17px}
+  .stack{display:contents}
+  .processing{order:1}.attention{order:2}.pending-section{order:3}.waiting{order:4}.saved-section{order:5}
+  .pending-card .button{margin-left:76px;justify-self:start}
+  .waiting-row .status{grid-column:auto;margin:0}
+}
+@media(max-width:430px){
+  .topbar-inner,.workspace{width:calc(100% - 28px)}
+  .intro{gap:8px}
+  h1{font-size:32px;max-width:8em}
+  .step{max-width:117px;padding-inline:8px}
+  .step .icon{width:15px;height:15px}
+  .impact{padding:14px 13px;gap:10px;grid-template-columns:minmax(0,.95fr) minmax(0,1fr)}
+  .impact h2{font-size:13px}
+  .total{font-size:40px}
+  .impact-caption,.bar-label{font-size:11px}
+  .current{grid-template-columns:92px minmax(0,1fr);padding:10px;gap:10px}
+  .current .file-title{font-size:16px}
+  .current-meta{margin-bottom:6px}
+}
+@media(max-width:340px){
+  .intro .step{flex:0 0 83px}
+  .step .icon{display:none}
+  .brand{font-size:14px;gap:6px}
+  .demo-label{font-size:11px}
+  .metric{padding-inline:11px}
+  .metric h2{min-height:2.5em}
+  .metric-value{font-size:24px}
+  .waiting-row .status{grid-column:2;margin-top:-5px}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <symbol id="i-brand" viewBox="0 0 24 24"><path d="M3 8V4h4m10 0h4v4m0 8v4h-4M7 20H3v-4m3-4h12m-9-3 3 3-3 3m6-6-3 3 3 3"/></symbol>
+  <symbol id="i-lab" viewBox="0 0 24 24"><path d="M9 3h6m-5 0v6l-5 8a2.3 2.3 0 0 0 2 3.5h10a2.3 2.3 0 0 0 2-3.5l-5-8V3M8 14h8"/></symbol>
+  <symbol id="i-step" viewBox="0 0 24 24"><path d="m5 5 11 7-11 7zM19 5v14"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2.1 6.4M4 5v6h6"/></symbol>
+  <symbol id="i-inset" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5m4-7 3 3m-3 0h3V8m5 8-3-3m3 0h-3v3"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.5v5l3 1.8"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.5 4.8a1.7 1.7 0 0 1 3 0L21 18a1.6 1.6 0 0 1-1.4 2.4H4.4A1.6 1.6 0 0 1 3 18zM12 9.2v4.5m0 3h.01"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 17v3h16v-3"/></symbol>
+  <symbol id="i-queue" viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h8"/></symbol>
+  <symbol id="i-run" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 9-11h-6z"/></symbol>
+  <linearGradient id="sky-train" x2="0" y2="1"><stop stop-color="#b3d5d5"/><stop offset="1" stop-color="#f9dfb6"/></linearGradient>
+  <linearGradient id="sky-town" x2="0" y2="1"><stop stop-color="#a9cdd1"/><stop offset="1" stop-color="#f0e4b7"/></linearGradient>
+  <linearGradient id="sky-dusk" x2="0" y2="1"><stop stop-color="#625f82"/><stop offset=".78" stop-color="#e79484"/><stop offset="1" stop-color="#f3bf90"/></linearGradient>
+  <linearGradient id="sky-boat" x2="0" y2="1"><stop stop-color="#b0d5d5"/><stop offset="1" stop-color="#dfe5ca"/></linearGradient>
+  <linearGradient id="sky-road" x2="0" y2="1"><stop stop-color="#eba688"/><stop offset="1" stop-color="#fff0b7"/></linearGradient>
+  <linearGradient id="sky-peak" x2="0" y2="1"><stop stop-color="#7299ac"/><stop offset="1" stop-color="#c7e0da"/></linearGradient>
+  <filter id="film-grain"><feTurbulence baseFrequency=".76" numOctaves="3" seed="13" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter>
+  <path id="tree" d="M0-19-4-12h2l-5 6h3l-5 6H9L4-6h3l-5-6h2z"/>
+  <symbol id="scene-train" viewBox="0 0 160 112">
+    <path fill="url(#sky-train)" d="M0 0h160v112H0z"/>
+    <path fill="#91ab9f" d="M0 39 26 24l18 8 23-21 10 7 16 18 25-20 17 8 25 21v67H0z"/>
+    <path fill="#e2e7ce" d="m54 24 13-13 10 7 8 10-10-3-6-7-5 7z"/>
+    <path fill="#5b8477" d="m0 44 24-10 22 14 21 4 33-18 24 14 36-9v73H0z"/>
+    <path fill="#3a6958" d="m0 56 18-9 26 13 26 19 28-14 32-11 30 3v55H0z"/>
+    <path fill="#8fb6a0" d="m96 77-28 19-18 16h23l12-12 33-24 6-12z"/>
+    <path fill="#375446" d="M0 58 25 62 0 112zm160 12-22 7-10 35h32z"/>
+    <path d="M0 74h160v5H0z" fill="#e5c29b"/>
+    <path d="M10 79h12v24H10zm32 0h11v15H42zm31 0h11v29H73zm31 0h11v17h-11zm31 0h11v25h-11z" fill="#b39c7d"/>
+    <path d="M21 66q0-6 6-6h30v13H21zM59 60h27v13H59zm29 0h27v13H88z" fill="#bb5145"/>
+    <path d="M26 63h8v4h-8zm12 0h7v4h-7zm10 0h6v4h-6zm14 0h8v4h-8zm12 0h9v4h-9zm18 0h8v4h-8zm11 0h8v4h-8z" fill="#f6e4c9"/>
+    <g fill="#244b3f"><use href="#tree" x="8" y="110"/><use href="#tree" x="19" y="115"/><use href="#tree" x="149" y="102"/><use href="#tree" x="157" y="94"/></g>
+  </symbol>
+  <symbol id="scene-town" viewBox="0 0 160 112">
+    <path fill="url(#sky-town)" d="M0 0h160v112H0z"/>
+    <path fill="#799b8e" d="M0 36 33 12l23 20 19-11 30 20 28-12 27 10v73H0z"/>
+    <path fill="#4e7969" d="m0 48 27-14 39 19 24-7 26 5 31-15 13 4v72H0z"/>
+    <path fill="#8eb3aa" d="M0 74h160v38H0z"/>
+    <path fill="#cec096" d="M0 69 46 68l34 8 80-2v6l-91 3L0 75z"/>
+    <g fill="#f3dcc0"><path d="M23 53h20v19H23zm25 2h18v20H48zm21-5h22v27H69zm25 11h18v17H94zM115 55h16v23h-16z"/></g>
+    <g fill="#a35a41"><path d="m18 54 15-12 15 12zm26 2 13-10 13 10zm20-5 16-16 16 16zm26 11 13-12 13 12zm21-6 12-13 12 13z"/></g>
+    <g fill="#53635a"><path d="M31 58h5v8h-5zm23 1h5v8h-5zm22-4h7v13h-7zm24 11h6v8h-6zm20-6h5v10h-5z"/></g>
+    <path d="M22 83h17m13 5h13m8-5h19m20 5h15M7 96h48m30 6h51" fill="none" stroke="#bad1bd" stroke-width="2"/>
+    <g fill="#355c4c"><use href="#tree" x="10" y="72"/><use href="#tree" x="139" y="76"/><use href="#tree" x="152" y="74"/></g>
+  </symbol>
+  <symbol id="scene-dusk" viewBox="0 0 160 112">
+    <path fill="url(#sky-dusk)" d="M0 0h160v112H0z"/>
+    <circle fill="#fce2a3" cx="114" cy="47" r="13"/>
+    <path fill="#625976" d="M0 54 26 33l28 17 22-8 29 19 27-11 28 4v58H0z"/>
+    <path fill="#917c88" d="M0 71h160v41H0z"/>
+    <path fill="#ddb097" d="M98 73h33v2H98zm-7 8h44v2H91zm5 9h38v2H96zm-12 8h37v2H84z"/>
+    <path fill="#3b4852" d="m0 72 28-3 31 11-32 7L0 99zm160 12-23 9-17 19h40z"/>
+    <g fill="#323f49"><use href="#tree" x="8" y="75"/><use href="#tree" x="21" y="78"/><use href="#tree" x="151" y="99"/></g>
+  </symbol>
+  <symbol id="scene-boat" viewBox="0 0 160 112">
+    <path fill="url(#sky-boat)" d="M0 0h160v112H0z"/>
+    <path fill="#799489" d="M0 49 36 22l18 10 15-7 45 27 26-18 20 3v75H0z"/>
+    <path fill="#6d9b97" d="M0 60h160v52H0z"/>
+    <path d="M9 67h30m22 0h44m27 2h26M4 82h63m49 0h32M14 99h27m52 3h58" fill="none" stroke="#a9c4ae" stroke-width="2"/>
+    <path fill="#7c604e" d="M101 112 86 80l14-4 37 36z"/>
+    <path fill="#d4b68e" d="M96 112 86 80l14-4 33 36z"/>
+    <path stroke="#8e7357" stroke-width="2" d="m90 89 17-5m-15 12 22-5m-20 12 28-4"/>
+    <path fill="#e2c496" d="M34 86q16-16 47-13l6 9q-20 14-50 11z"/>
+    <path fill="#9a4e42" d="M36 87q21 4 48-7l3 2q-20 14-50 11z"/>
+    <path fill="#815c48" d="m41 86 33-11 5 2-30 12z"/>
+  </symbol>
+  <symbol id="scene-road" viewBox="0 0 160 112">
+    <path fill="url(#sky-road)" d="M0 0h160v112H0z"/>
+    <circle fill="#fce7a4" cx="121" cy="25" r="15"/>
+    <path fill="#9b827a" d="M0 41 27 22l28 17 17-9 31 16 30-9 27 4v71H0z"/>
+    <path fill="#666f61" d="m0 57 22-9 18 8 44 1 27-10 49 6v59H0z"/>
+    <path fill="#506a57" d="m0 78 52-13 29 4 38-14 41 11v46H0z"/>
+    <path d="M157 66c-31 0-77 2-67 10s41 4 29 13c-9 7-60 3-73 13l-8 10" fill="none" stroke="#d4bc99" stroke-width="7"/>
+    <path d="M157 66c-31 0-77 2-67 10s41 4 29 13c-9 7-60 3-73 13l-8 10" fill="none" stroke="#eee0be" stroke-width="1.2" stroke-dasharray="3 4"/>
+    <g fill="#355548"><use href="#tree" x="13" y="104"/><use href="#tree" x="29" y="112"/><use href="#tree" x="141" y="108"/><use href="#tree" x="155" y="96"/></g>
+  </symbol>
+  <symbol id="scene-peak" viewBox="0 0 160 112">
+    <path fill="url(#sky-peak)" d="M0 0h160v112H0z"/>
+    <path fill="#597e83" d="m0 83 24-24 16 8 48-53 33 45 14-17 25 17v53H0z"/>
+    <path fill="#eaf0e2" d="m51 56 37-42 28 38-18-10-4 7-8-13-7 9-6-4z"/>
+    <path fill="#8daaa6" d="m88 14 11 25-5 10 16-1 23 29-22-8-23-31-9 7z"/>
+    <path fill="#b6cfc8" d="M0 70q24-11 44 2 28-4 42 5 17-4 28 3 23-10 46-1v33H0z"/>
+    <path fill="#d7e2d5" d="M0 82q21-6 33 2 19-4 37 7 17-6 36 1 24-3 34 4l20-3v19H0z"/>
+  </symbol>
+  <symbol id="scene-window" viewBox="0 0 160 112">
+    <path fill="#5c4538" d="M0 0h160v112H0z"/>
+    <path fill="#c3d4b1" d="M18 10h125v87H18z"/>
+    <path fill="#87a38a" d="m18 49 28-16 17 8 28-13 25 7 27-10v72H18z"/>
+    <path fill="#5c806a" d="m18 63 37-15 22 10 29-13 37 12v40H18z"/>
+    <g fill="#38614e"><use href="#tree" x="33" y="76"/><use href="#tree" x="61" y="82"/><use href="#tree" x="109" y="73"/><use href="#tree" x="131" y="80"/></g>
+    <path fill="#725646" d="M76 8h8v93h-8zM14 49h134v6H14z"/>
+    <path fill="#9c7455" d="M8 96h144v8H8z"/>
+    <path fill="#c39b73" d="M8 96h144v3H8z"/>
+    <path fill="#ae7758" d="M99 78h16v13q0 6-8 6t-8-6z"/>
+    <path fill="none" stroke="#ae7758" stroke-width="3" d="M115 80q9 0 6 5t-7 4"/>
+  </symbol>
+</defs>
+</svg>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand"><span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#i-brand"/></svg></span>SmartCompressor</div>
+    <span class="demo-label"><svg class="icon" aria-hidden="true"><use href="#i-lab"/></svg>Демоданные</span>
+  </div>
+</header>
+<main class="workspace">
+  <div class="intro">
+    <div><h1>Очередь сжатия</h1><p>7 файлов в этой сессии</p></div>
+    <button type="button" id="step" class="button step"></button>
+  </div>
+
+  <section class="dashboard overview" aria-label="Итоги сессии">
+    <div class="impact">
+      <div>
+        <h2>Уже сэкономлено</h2>
+        <p class="total" id="saved-total"></p>
+        <p class="impact-caption">По сохранённым копиям</p>
+      </div>
+      <div class="bar-chart" role="group" aria-label="Размер сохранённых файлов до и после сжатия">
+        <div><p class="bar-label"><span>Оригиналы</span><strong id="original-total"></strong></p><div class="bar-track" aria-hidden="true"><span></span></div></div>
+        <div><p class="bar-label"><span>Копии</span><strong id="copy-total"></strong></p><div class="bar-track" aria-hidden="true"><span class="after" id="copy-bar"></span></div></div>
+      </div>
+    </div>
+    <div class="forecast">
+      <div class="metric"><svg class="icon" aria-hidden="true"><use href="#i-inset"/></svg><h2>Можно сэкономить ещё</h2><p class="metric-value" id="extra-total"></p></div>
+      <div class="metric"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><h2>До конца сжатия</h2><p class="metric-value" id="remaining"></p></div>
+    </div>
+  </section>
+
+  <div class="dashboard flow">
+    <div class="stack">
+      <section class="processing" aria-labelledby="processing-title">
+        <div class="section-head"><h2 id="processing-title">Сейчас в обработке</h2><span class="count" id="active-count"></span></div>
+        <div id="active-content"></div>
+      </section>
+      <section class="attention" aria-labelledby="attention-title" id="attention">
+        <div class="section-head"><h2 id="attention-title">Требуется действие</h2><span class="count" id="blocked-count"></span></div>
+        <ul class="blocked-list" id="blocked-content"></ul>
+      </section>
+      <section class="waiting" aria-labelledby="waiting-title">
+        <div class="section-head"><h2 id="waiting-title">В очереди</h2><span class="count" id="waiting-count"></span></div>
+        <ul class="card group queue-list" id="waiting-content"></ul>
+      </section>
+    </div>
+    <div class="stack">
+      <section class="pending-section" aria-labelledby="pending-title">
+        <div class="section-head"><h2 id="pending-title" tabindex="-1">Ожидают сохранения</h2><span class="count" id="pending-count"></span></div>
+        <ul class="pending-list" id="pending-content"></ul>
+      </section>
+      <section class="saved-section" aria-labelledby="saved-title">
+        <div class="section-head"><h2 id="saved-title">Сохранённые копии</h2><span class="count" id="saved-count"></span></div>
+        <ul class="card group saved-list" id="saved-content"></ul>
+      </section>
+    </div>
+  </div>
+  <div class="sr-only" id="live-message" role="status" aria-live="polite"></div>
+  <p class="footer">Оценка учитывает файлы с доступными оригиналами. Действия в демо меняют только состояние примера.</p>
+</main>
+
+<dialog id="decision" aria-labelledby="dialog-title" aria-describedby="dialog-text">
+  <form method="dialog">
+    <h2 class="dialog-title" id="dialog-title"></h2>
+    <p class="dialog-text" id="dialog-text"></p>
+    <div class="dialog-actions">
+      <button type="submit" class="button secondary" value="cancel" autofocus>Отмена</button>
+      <button type="submit" class="button primary" id="dialog-confirm" value="confirm"></button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const fixtures = [
+  { id:'train', title:'Поезд над ущельем', media:'Видео', duration:'0:38', original:320, copy:100, state:'active', elapsed:42, seconds:66 },
+  { id:'town', title:'Домики у воды', media:'Фото', original:24, copy:8, state:'waiting', seconds:4 },
+  { id:'dusk', title:'Сумерки над озером', media:'Видео', duration:'0:21', original:148, copy:58, state:'blocked', seconds:12 },
+  { id:'boat', title:'Лодка у причала', media:'Видео', duration:'0:26', original:192, copy:66, state:'pending' },
+  { id:'road', title:'Серпантины на рассвете', media:'Видео', duration:'0:54', original:480, copy:156, state:'saved' },
+  { id:'peak', title:'Пик у облаков', media:'Фото', original:32, copy:10, state:'saved' },
+  { id:'window', title:'Окно с видом на лес', media:'Фото', original:22, copy:8, state:'saved' }
+];
+const get = id => document.getElementById(id);
+const icon = name => '<svg class="icon" aria-hidden="true"><use href="#i-' + name + '"/></svg>';
+const nbsp = '\u00a0';
+const mb = value => value + nbsp + 'МБ';
+const unit = (value, label) => value + nbsp + '<small>' + label + '</small>';
+const difference = file => file.original - file.copy;
+const sum = (files, measure) => files.reduce((total,file) => total + measure(file),0);
+const reset = () => fixtures.map(file => ({...file}));
+let files = reset();
+let dialogContext;
+let dialogOpener;
+const stepButton = get('step');
+const dialog = get('decision');
+const live = get('live-message');
+
+function thumb(file, small = true) {
+  const time = file.duration ? '<span class="thumb-time">' + file.duration + '</span>' : '';
+  return '<div class="thumb' + (small ? ' small' : '') + '" aria-hidden="true">' +
+    '<svg viewBox="0 0 160 112" preserveAspectRatio="xMidYMid slice"><use href="#scene-' + file.id + '"/>' +
+    '<path d="M0 0h160v112H0z" filter="url(#film-grain)" opacity=".13" style="mix-blend-mode:soft-light"/></svg>' + time + '</div>';
+}
+function identity(file, detail = '') {
+  const duration = file.duration ? ' · ' + file.duration : '';
+  return '<h3 class="file-title">' + file.title + '</h3><p class="file-meta">' + file.media + duration + (detail ? ' · ' + detail : '') + '</p>';
+}
+function status(glyph, label, tone = '') {
+  return '<span class="status ' + tone + '">' + icon(glyph) + label + '</span>';
+}
+function action(file, kind, label, tone) {
+  return '<button type="button" class="button ' + tone + '" data-action="' + kind + '" data-file="' + file.id + '" aria-label="' + label + ' — ' + file.title + '">' + label + '</button>';
+}
+function activeCard(file) {
+  if (!file) return '<p class="empty">Нет активного сжатия</p>';
+  const progress = Math.round(file.elapsed * 100 / file.seconds);
+  const remaining = file.seconds - file.elapsed;
+  return '<article class="card current">' + thumb(file, false) +
+    '<div class="current-copy"><div class="current-meta">' + identity(file,mb(file.original)) + '</div>' +
+    '<div class="progress-line">' + status('run','Сжимается','active') + '<span class="progress-number">' + progress + nbsp + '%</span></div>' +
+    '<div class="progress" role="progressbar" aria-label="Сжатие: ' + file.title + '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + progress + '"><span style="transform:scaleX(' + progress / 100 + ')"></span></div>' +
+    '<p class="progress-note">Осталось около ' + remaining + nbsp + 'с</p></div></article>';
+}
+function blockedRow(file) {
+  return '<li class="card blocked">' + thumb(file) + '<div class="row-copy">' +
+    status('alert','Нет доступа к оригиналу') + identity(file) + '</div>' +
+    action(file,'restore','Восстановить доступ','warning-button') + '</li>';
+}
+function waitingRow(file) {
+  return '<li class="row waiting-row">' + thumb(file) + '<div class="row-copy">' +
+    identity(file,mb(file.original)) + '</div>' + status('queue','Ждёт сжатия') + '</li>';
+}
+function pendingRow(file) {
+  return '<li class="card pending-card"><div class="row">' + thumb(file) + '<div class="row-copy">' +
+    identity(file,mb(file.original) + ' → ' + mb(file.copy)) + status('down','Готова к сохранению','pending') + '</div></div>' +
+    action(file,'save','Сохранить копию','primary') + '</li>';
+}
+function savedRow(file) {
+  return '<li class="row">' + thumb(file) + '<div class="row-copy">' + identity(file,mb(file.original) + ' → ' + mb(file.copy)) +
+    '</div><p class="saved-value">−' + mb(difference(file)) + '<small>Сохранена</small></p></li>';
+}
+function populate(id, entries, template, emptyText) {
+  get(id + '-count').textContent = entries.length;
+  const target = get(id + '-content');
+  target.classList.toggle('empty',entries.length === 0);
+  target.innerHTML = entries.length ? entries.map(template).join('') : '<li>' + emptyText + '</li>';
+}
+function render() {
+  const active = files.filter(file => file.state === 'active');
+  const blocked = files.filter(file => file.state === 'blocked');
+  const waiting = files.filter(file => file.state === 'waiting');
+  const pending = files.filter(file => file.state === 'pending');
+  const saved = files.filter(file => file.state === 'saved');
+  const estimate = sum([...active,...waiting,...pending],difference);
+  const remaining = sum([...active,...waiting],file => file.seconds - (file.elapsed ?? 0));
+  const originals = sum(saved,file => file.original);
+  const copies = sum(saved,file => file.copy);
+
+  get('saved-total').innerHTML = unit(originals - copies,'МБ');
+  get('original-total').textContent = mb(originals);
+  get('copy-total').textContent = mb(copies);
+  get('copy-bar').style.transform = 'scaleX(' + (copies / originals) + ')';
+  get('extra-total').innerHTML = unit((estimate ? '≈' : '') + estimate,'МБ');
+  get('remaining').innerHTML = unit((remaining ? '≈' : '') + remaining,'с');
+  get('active-count').textContent = active.length;
+  get('active-content').innerHTML = activeCard(active[0]);
+  get('attention').hidden = blocked.length === 0;
+  populate('blocked',blocked,blockedRow,'Нет файлов с ошибками');
+  populate('waiting',waiting,waitingRow,'Нет файлов, ожидающих сжатия');
+  populate('pending',pending,pendingRow,'Нет копий, ожидающих сохранения');
+  populate('saved',saved,savedRow,'Сохранённых копий пока нет');
+
+  stepButton.dataset.mode = active.length || waiting.length ? 'step' : 'reset';
+  stepButton.innerHTML = stepButton.dataset.mode === 'step'
+    ? icon('step') + 'Шаг демо'
+    : icon('reset') + 'Демо сначала';
+  if (stepButton.dataset.mode === 'step') {
+    stepButton.title = 'Показать следующие 8 секунд сжатия';
+  } else {
+    stepButton.removeAttribute('title');
+  }
+}
+function runStep() {
+  let budget = 8;
+  let current = files.find(file => file.state === 'active');
+  while (budget > 0 && current) {
+    const used = Math.min(budget,current.seconds - current.elapsed);
+    current.elapsed += used;
+    budget -= used;
+    if (current.elapsed === current.seconds) {
+      current.state = 'pending';
+      current = files.find(file => file.state === 'waiting');
+      if (current) {
+        current.state = 'active';
+        current.elapsed = 0;
+      }
+    }
+  }
+  render();
+  live.textContent = current
+    ? current.title + '. Сжато ' + Math.round(current.elapsed * 100 / current.seconds) + '%'
+    : 'Сжатие завершено. Проверьте копии, ожидающие сохранения.';
+}
+stepButton.addEventListener('click',() => {
+  if (stepButton.dataset.mode === 'reset') {
+    files = reset();
+    render();
+    live.textContent = 'Демонстрация началась сначала.';
+    return;
+  }
+  runStep();
+});
+
+document.querySelector('.flow').addEventListener('click',event => {
+  const button = event.target.closest('button[data-action]');
+  if (!button) return;
+  const file = files.find(item => item.id === button.dataset.file);
+  const save = button.dataset.action === 'save';
+  dialogOpener = button;
+  dialogContext = {file,save};
+  get('dialog-title').textContent = save ? 'Сохранить копию?' : 'Восстановить доступ?';
+  get('dialog-text').textContent = save
+    ? 'В демо копия «' + file.title + '» (' + mb(file.copy) + ') появится в списке сохранённых.'
+    : 'В демо оригинал «' + file.title + '» снова станет доступен, и видео вернётся в очередь.';
+  get('dialog-confirm').textContent = save ? 'Сохранить в демо' : 'Вернуть в очередь';
+  dialog.returnValue = '';
+  dialog.showModal();
+});
+dialog.addEventListener('close',() => {
+  if (dialog.returnValue !== 'confirm') {
+    dialogOpener.focus();
+    return;
+  }
+  const {file,save} = dialogContext;
+  file.state = save ? 'saved' : 'waiting';
+  if (!save && !files.some(item => item.state === 'active')) {
+    file.state = 'active';
+    file.elapsed = 0;
+  }
+  render();
+  if (save) {
+    const nextSave = document.querySelector('#pending-content button');
+    (nextSave ?? get('pending-title')).focus();
+    live.textContent = 'Копия «' + file.title + '» отмечена сохранённой в демо.';
+  } else {
+    stepButton.focus();
+    const destination = file.state === 'active' ? 'в обработку' : 'в очередь';
+    live.textContent = 'Видео «' + file.title + '» вернулось ' + destination + '.';
+  }
+});
+
+document.addEventListener('keydown',() => {document.documentElement.dataset.input = 'keyboard';},true);
+document.addEventListener('pointerdown',() => {document.documentElement.dataset.input = 'pointer';},true);
+render();
+</script>
+</body>
+</html>

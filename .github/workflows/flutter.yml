@@ -1,0 +1,56 @@
+name: Flutter checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: android
+          - runner: windows-2025
+            target: windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6
+        if: matrix.target == 'android'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - name: Analyze and test
+        shell: pwsh
+        run: ./app/tool/verify-flutter.ps1
+      - name: Scan dependency lockfile
+        if: matrix.target == 'android'
+        shell: bash
+        run: |
+          scanner="$RUNNER_TEMP/osv-scanner"
+          curl --fail --location --silent --show-error \
+            --output "$scanner" \
+            https://github.com/google/osv-scanner/releases/download/v2.7.0/osv-scanner_linux_amd64
+          echo "160c6253e2922e9e0a6a9771c5c4c40a4b3c6090b34a3cdd5e80c96cc2e4218b  $scanner" | sha256sum --check
+          chmod +x "$scanner"
+          "$scanner" scan source -L app/pubspec.lock
+      - name: Build Android APK
+        if: matrix.target == 'android'
+        working-directory: app
+        run: flutter build apk --debug
+      - name: Build Windows runner
+        if: matrix.target == 'windows'
+        working-directory: app
+        run: flutter build windows --debug

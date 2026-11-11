@@ -1,0 +1,1168 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Очередь сжатия · SmartCompressor</title>
+<style>
+:root {
+  --paper:#f1f1fa;
+  --ink:#211b36;
+  --muted:#5f5773;
+  --dark:#241b3f;
+  --lilac:#d9cbff;
+  --lime:#d6efa9;
+  --peach:#f5deca;
+  --line:#d6d2e5;
+  --white:#fbfaff;
+  --title:"Trebuchet MS","Segoe UI",sans-serif;
+}
+*,*::before,*::after {
+  box-sizing:border-box;
+}
+[hidden] {
+  display:none!important;
+}
+body {
+  margin:0;
+  background:var(--paper);
+  color:var(--ink);
+  font:15px/1.45 "Segoe UI",system-ui,sans-serif;
+}
+h1,h2,h3,p {
+  margin:0;
+}
+button {
+  color:inherit;
+  font:inherit;
+}
+button:not(:disabled) {
+  cursor:pointer;
+}
+:focus-visible {
+  outline:3px solid #6337b8;
+  outline-offset:4px;
+}
+.monitor :focus-visible {
+  outline-color:var(--lilac);
+}
+.symbols {
+  position:absolute;
+  width:0;
+  height:0;
+  overflow:hidden;
+}
+.icon {
+  width:19px;
+  height:19px;
+  flex:none;
+}
+.wrap {
+  width:min(100% - 72px,1136px);
+  margin-inline:auto;
+}
+.top {
+  border-bottom:1px solid var(--line);
+}
+.top .wrap {
+  min-height:65px;
+  display:flex;
+  gap:14px;
+  align-items:center;
+  justify-content:space-between;
+}
+.brand {
+  display:inline-flex;
+  align-items:center;
+  gap:10px;
+  font:700 19px/1 var(--title);
+  letter-spacing:-.04em;
+}
+.brand-mark {
+  display:grid;
+  width:34px;
+  height:34px;
+  place-items:center;
+  background:var(--dark);
+  color:var(--lilac);
+  border-radius:9px;
+}
+.brand-mark .icon {
+  width:24px;
+  height:24px;
+}
+.demo {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  color:var(--muted);
+  font-size:13px;
+  font-weight:650;
+}
+.demo::before {
+  content:"";
+  width:8px;
+  height:8px;
+  border-radius:50%;
+  background:#8165c1;
+}
+main {
+  padding-block:28px 36px;
+}
+.intro {
+  margin-bottom:22px;
+}
+h1 {
+  font:700 clamp(36px,5.6vw,59px)/.99 var(--title);
+  letter-spacing:-.062em;
+}
+.intro p {
+  color:var(--muted);
+  margin-top:9px;
+}
+.dashboard {
+  display:grid;
+  grid-template-columns:minmax(0,1.9fr) minmax(300px,1fr);
+  gap:16px;
+}
+.monitor {
+  min-width:0;
+  border-radius:22px;
+  background:var(--dark);
+  color:var(--white);
+  padding:14px 16px 16px;
+}
+.monitor-top {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  margin-bottom:10px;
+  min-height:32px;
+}
+.monitor h2 {
+  font-size:15px;
+  font-weight:650;
+  display:inline-flex;
+  align-items:center;
+  gap:9px;
+}
+.active-light {
+  width:8px;
+  height:8px;
+  border-radius:50%;
+  background:var(--lime);
+  box-shadow:0 0 0 3px #d6efa926;
+}
+.active-light.idle {
+  background:#9585b4;
+  box-shadow:none;
+}
+.quiet {
+  color:var(--lilac);
+  background:transparent;
+  border:0;
+  padding:6px;
+  font-size:13px;
+  text-decoration:underline;
+  text-underline-offset:4px;
+  border-radius:2px;
+}
+.quiet:hover:not(:disabled) {
+  color:white;
+}
+.quiet:disabled {
+  color:#ac9cc8;
+}
+.picture {
+  position:relative;
+  overflow:hidden;
+  border-radius:12px;
+  background:#46325e;
+  isolation:isolate;
+}
+.monitor .picture {
+  height:clamp(148px,17vw,211px);
+}
+.picture svg {
+  display:block;
+  width:100%;
+  height:100%;
+}
+.frame-mark {
+  position:absolute;
+  width:17px;
+  height:12px;
+  border:solid #f8ecffb8;
+  pointer-events:none;
+}
+.tl {
+  top:12px;
+  left:12px;
+  border-width:1px 0 0 1px;
+}
+.tr {
+  top:12px;
+  right:12px;
+  border-width:1px 1px 0 0;
+}
+.bl {
+  bottom:12px;
+  left:12px;
+  border-width:0 0 1px 1px;
+}
+.br {
+  bottom:12px;
+  right:12px;
+  border-width:0 1px 1px 0;
+}
+.frame-meta {
+  position:absolute;
+  right:22px;
+  bottom:19px;
+  border-radius:5px;
+  padding:3px 7px;
+  background:#241b3fe8;
+  color:#fff;
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
+}
+.media-line {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  margin:12px 0 11px;
+}
+.media-line h3 {
+  font:700 clamp(20px,3vw,26px)/1.04 var(--title);
+  letter-spacing:-.033em;
+}
+.media-line p {
+  color:#dfd4f5;
+  font-size:13px;
+  margin-top:4px;
+}
+.control {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+  min-height:39px;
+  padding:7px 13px;
+  border-radius:8px;
+  border:1px solid #8b7aa6;
+  font-size:13px;
+  font-weight:650;
+  background:transparent;
+  white-space:nowrap;
+}
+.control:hover {
+  background:#ffffff15;
+}
+.control .icon {
+  width:16px;
+  height:16px;
+}
+.progress {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) 44px;
+  gap:10px;
+  align-items:center;
+}
+.progress progress {
+  display:block;
+  appearance:none;
+  width:100%;
+  height:8px;
+  border:0;
+  background:#51446a;
+  border-radius:3px;
+  overflow:hidden;
+}
+.progress progress::-webkit-progress-bar {
+  background:#51446a;
+  border-radius:3px;
+}
+.progress progress::-webkit-progress-value {
+  background:var(--lilac);
+}
+.progress progress::-moz-progress-bar {
+  background:var(--lilac);
+}
+.progress b {
+  text-align:right;
+  font-size:14px;
+  color:var(--lilac);
+  font-variant-numeric:tabular-nums;
+}
+.empty-monitor {
+  min-height:275px;
+  padding:24px;
+  display:grid;
+  justify-items:center;
+  place-content:center;
+  gap:8px;
+  text-align:center;
+  background:#30244c;
+  border-radius:12px;
+}
+.empty-monitor .icon {
+  width:34px;
+  height:34px;
+  color:var(--lime);
+}
+.empty-monitor p {
+  max-width:300px;
+  color:#dfd4f5;
+}
+.summary {
+  display:flex;
+  flex-direction:column;
+  border:1px solid var(--line);
+  border-radius:22px;
+  padding:18px 22px;
+  background:var(--white);
+}
+.summary h2 {
+  font:700 19px/1.2 var(--title);
+  letter-spacing:-.024em;
+}
+.saved-lead {
+  margin:13px 0 10px;
+}
+.saved-label {
+  display:flex;
+  gap:7px;
+  align-items:center;
+  font-size:14px;
+  font-weight:650;
+}
+.saved-label .icon {
+  width:17px;
+  height:17px;
+  color:#465d2a;
+}
+.saved-amount {
+  font:700 clamp(44px,6vw,65px)/1.03 var(--title);
+  letter-spacing:-.075em;
+  font-variant-numeric:tabular-nums;
+}
+.saved-amount span {
+  font-size:.46em;
+  letter-spacing:-.05em;
+}
+.volume {
+  height:13px;
+  border-radius:4px;
+  overflow:hidden;
+  background:var(--lime);
+}
+.volume-fill {
+  display:block;
+  height:100%;
+  border-radius:4px 0 0 4px;
+  background:#695492;
+}
+.volume-key {
+  display:flex;
+  justify-content:space-between;
+  gap:9px;
+  font-size:12px;
+  color:var(--muted);
+  margin-top:6px;
+}
+.volume-key span {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+}
+.volume-key span::before {
+  content:"";
+  width:8px;
+  height:8px;
+  border-radius:2px;
+  background:#695492;
+}
+.volume-key span + span::before {
+  background:var(--lime);
+  border:1px solid #a5b87e;
+}
+.estimates {
+  display:grid;
+  grid-template-columns:1.12fr 1fr;
+  gap:12px;
+  margin:15px 0 0;
+  padding:13px 0 14px;
+  border-top:1px solid var(--line);
+}
+.estimates dt {
+  color:var(--muted);
+  font-size:12px;
+  line-height:1.25;
+}
+.estimates dd {
+  margin:3px 0 0;
+  font:700 clamp(17px,2.4vw,23px)/1.1 var(--title);
+  letter-spacing:-.032em;
+}
+.estimates dd small {
+  font-size:.74em;
+}
+.estimate-note {
+  margin:-4px 0 11px;
+  color:var(--muted);
+  font-size:12px;
+}
+.attention {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  margin-top:auto;
+  min-height:38px;
+  padding:7px 9px;
+  border:1px solid #ebc9aa;
+  border-radius:7px;
+  background:var(--peach);
+  text-align:left;
+  color:#56361f;
+  font-size:13px;
+  font-weight:650;
+}
+.attention:hover {
+  background:#f6d2b1;
+}
+.attention .icon:last-child {
+  margin-left:auto;
+  width:14px;
+  height:14px;
+}
+.tray {
+  margin-top:24px;
+}
+.tray-top {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  margin-bottom:10px;
+}
+.tray h2 {
+  font:700 28px/1.04 var(--title);
+  letter-spacing:-.052em;
+}
+.filters {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:4px;
+}
+.filters button {
+  border:1px solid transparent;
+  border-radius:7px;
+  background:transparent;
+  padding:7px 9px;
+  font-size:13px;
+  font-weight:650;
+  color:var(--muted);
+  white-space:nowrap;
+}
+.filters button:hover {
+  color:var(--ink);
+  border-color:#c8bfdc;
+}
+.filters button[aria-pressed="true"] {
+  background:#e5dcfa;
+  border-color:#cfc0ee;
+  color:#39265d;
+}
+.files {
+  list-style:none;
+  margin:0;
+  padding:0;
+  border:1px solid var(--line);
+  border-radius:16px;
+  background:var(--white);
+}
+.file {
+  display:grid;
+  grid-template-columns:90px minmax(130px,1.3fr) minmax(145px,.9fr) minmax(165px,.8fr);
+  align-items:center;
+  gap:12px;
+  min-height:74px;
+  padding:9px 14px;
+}
+.file + .file {
+  border-top:1px solid var(--line);
+}
+.file .picture {
+  width:90px;
+  height:53px;
+  border-radius:6px;
+}
+.file .frame-meta {
+  bottom:4px;
+  right:4px;
+  font-size:10px;
+  padding:0 3px;
+}
+.file h3 {
+  font-size:15px;
+  font-weight:700;
+  line-height:1.2;
+}
+.file p {
+  font-size:13px;
+  color:var(--muted);
+  margin-top:3px;
+  line-height:1.3;
+}
+.file-action {
+  text-align:right;
+}
+.state {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  font-size:12px;
+  font-weight:700;
+  padding:3px 7px;
+  border-radius:5px;
+  line-height:1.25;
+}
+.state .icon {
+  width:14px;
+  height:14px;
+}
+.blocked {
+  color:#623919;
+  background:var(--peach);
+}
+.ready {
+  color:#402765;
+  background:#e6dcff;
+}
+.waiting {
+  color:#51445e;
+  background:#ece8f3;
+}
+.saved {
+  color:#395422;
+  background:#e7f1d7;
+}
+.row-button {
+  min-height:38px;
+  padding:6px 9px;
+  border-radius:7px;
+  border:1px solid #bfb3d5;
+  color:#3d275e;
+  font-size:13px;
+  font-weight:700;
+  background:var(--white);
+}
+.row-button:hover {
+  background:#eae1fc;
+}
+.weight {
+  font-size:15px;
+  font-weight:750;
+}
+.file-action .subweight {
+  font-size:12px;
+}
+.empty-list {
+  padding:19px;
+  color:var(--muted);
+}
+.foot {
+  margin-top:15px;
+  color:var(--muted);
+  font-size:13px;
+}
+.announcement {
+  position:absolute;
+  width:1px;
+  height:1px;
+  overflow:hidden;
+  clip-path:inset(50%);
+  white-space:nowrap;
+}
+.toast {
+  position:fixed;
+  z-index:2;
+  right:20px;
+  bottom:20px;
+  max-width:min(370px,100% - 40px);
+  padding:10px 15px;
+  border:1px solid #9785b5;
+  border-radius:9px;
+  background:var(--dark);
+  color:white;
+  box-shadow:0 5px 16px #241b3f35;
+}
+dialog {
+  width:min(440px,100% - 32px);
+  padding:23px;
+  border:1px solid #beafdb;
+  border-radius:16px;
+  color:var(--ink);
+  background:var(--white);
+}
+dialog::backdrop {
+  background:#211b3688;
+}
+dialog h2 {
+  font:700 26px/1.12 var(--title);
+  letter-spacing:-.04em;
+}
+dialog p {
+  margin:9px 0 17px;
+  color:var(--muted);
+}
+.dialog-actions {
+  display:flex;
+  justify-content:flex-end;
+  flex-wrap:wrap;
+  gap:8px;
+}
+.primary {
+  background:var(--dark);
+  color:var(--white);
+  border-color:var(--dark);
+}
+.primary:hover {
+  background:#4e386f;
+}
+@media(max-width:840px) {
+  .wrap {
+    width:calc(100% - 40px);
+  }
+  .dashboard {
+    grid-template-columns:minmax(0,1.35fr) minmax(265px,1fr);
+  }
+  .summary {
+    padding:17px;
+  }
+  .file {
+    grid-template-columns:74px minmax(120px,1fr) minmax(125px,.9fr) minmax(134px,.75fr);
+    gap:10px;
+    padding-inline:10px;
+  }
+  .file .picture {
+    width:74px;
+    height:49px;
+  }
+}
+@media(max-width:650px) {
+  .wrap {
+    width:calc(100% - 32px);
+  }
+  main {
+    padding-top:23px;
+  }
+  .top .wrap {
+    min-height:57px;
+  }
+  .brand {
+    font-size:17px;
+    gap:7px;
+  }
+  .brand-mark {
+    width:29px;
+    height:29px;
+  }
+  .brand-mark .icon {
+    width:21px;
+    height:21px;
+  }
+  .demo {
+    font-size:12px;
+  }
+  .intro {
+    margin-bottom:16px;
+  }
+  .intro p {
+    margin-top:7px;
+    font-size:14px;
+  }
+  .dashboard {
+    grid-template-columns:1fr;
+    gap:12px;
+  }
+  .monitor {
+    border-radius:16px;
+    padding:11px;
+  }
+  .monitor .picture {
+    height:clamp(125px,39vw,210px);
+    border-radius:8px;
+  }
+  .monitor-top {
+    margin-bottom:8px;
+  }
+  .media-line {
+    margin:10px 0;
+  }
+  .summary {
+    border-radius:16px;
+    padding:13px 14px;
+    display:grid;
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+    column-gap:12px;
+    align-items:center;
+  }
+  .summary h2,.attention,.estimate-note {
+    grid-column:1/-1;
+  }
+  .saved-lead {
+    margin-block:8px 5px;
+  }
+  .saved-label {
+    font-size:12px;
+  }
+  .saved-amount {
+    font-size:49px;
+  }
+  .volume-key {
+    flex-wrap:wrap;
+    column-gap:9px;
+    row-gap:2px;
+  }
+  .estimates {
+    grid-column:1/-1;
+    margin-top:4px;
+    padding:10px 0 11px;
+  }
+  .estimates dd {
+    font-size:20px;
+  }
+  .attention {
+    min-height:39px;
+  }
+  .tray {
+    margin-top:19px;
+  }
+  .tray-top {
+    display:block;
+    margin-bottom:8px;
+  }
+  .tray h2 {
+    font-size:25px;
+    margin-bottom:7px;
+  }
+  .filters button {
+    padding-inline:6px;
+    font-size:12px;
+  }
+  .file {
+    grid-template-columns:64px minmax(0,1fr);
+    grid-template-areas:"thumb info" "status action";
+    gap:6px 9px;
+    padding:10px;
+  }
+  .file .picture {
+    grid-area:thumb;
+    width:64px;
+    height:43px;
+  }
+  .file-info {
+    grid-area:info;
+  }
+  .file-status {
+    grid-area:status;
+    grid-column:1/-1;
+    justify-self:start;
+    align-self:center;
+  }
+  .file-action {
+    grid-area:action;
+    justify-self:end;
+    max-width:100%;
+  }
+  .file.has-action {
+    grid-template-areas:"thumb info" "status status" "action action";
+  }
+  .file.has-action .file-action {
+    justify-self:start;
+  }
+  .file-status p {
+    font-size:12px;
+  }
+  .row-button {
+    min-height:36px;
+  }
+}
+@media(max-width:360px) {
+  .wrap {
+    width:calc(100% - 24px);
+  }
+  .brand {
+    font-size:16px;
+  }
+  .demo {
+    font-size:11px;
+    gap:4px;
+  }
+  .demo::before {
+    width:6px;
+    height:6px;
+  }
+  .control {
+    padding-inline:7px;
+    gap:4px;
+  }
+}
+</style>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+<symbol id="i-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6v12m18-12v12M6 8l4 4-4 4m12-8-4 4 4 4M12 5v2m0 10v2"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4 10-10"/></symbol>
+<symbol id="i-check-ring" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+<symbol id="i-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 4.5 2.9 18a1.6 1.6 0 0 0 1.4 2.4h15.4a1.6 1.6 0 0 0 1.4-2.4L13.7 4.5a2 2 0 0 0-3.4 0ZM12 9v4m0 3.5v.1"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5v14m6-14v14"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="m8 4 12 8-12 8z"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m-4-4 4 4 4-4M4 16v4h16v-4"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<linearGradient id="coast-sky" x2=".2" y2="1"><stop stop-color="#403663"/><stop offset=".45" stop-color="#7d6494"/><stop offset=".77" stop-color="#c795aa"/><stop offset="1" stop-color="#edb9b0"/></linearGradient>
+<linearGradient id="coast-water" x2=".12" y2="1"><stop stop-color="#9990af"/><stop offset=".34" stop-color="#63748d"/><stop offset="1" stop-color="#233b52"/></linearGradient>
+<linearGradient id="coast-stone" x2=".64" y2="1"><stop stop-color="#544459"/><stop offset="1" stop-color="#1b293c"/></linearGradient>
+<filter id="grain" x="0" y="0" width="100%" height="100%"><feTurbulence baseFrequency=".52" numOctaves="3" stitchTiles="stitchTiles"/><feColorMatrix type="saturate" values="0"/></filter>
+<symbol id="coast" viewBox="0 0 900 320">
+  <rect width="900" height="320" fill="url(#coast-sky)"/>
+  <circle cx="627" cy="139" r="37" fill="#ffd8b3" opacity=".89"/>
+  <path d="M0 55q88 5 133-17T336 35q80 18 150 11t191 7Q775 54 900 32v27q-73 24-173 13t-217 5Q360 92 239 74T0 81Z" fill="#544570" opacity=".49"/>
+  <path d="M272 114q78-19 136-11t109 1q48-4 105 1t106-1 172 7v9q-107 5-189 1t-155 5q-49-5-104-1t-180-11Z" fill="#b18baa" opacity=".69"/>
+  <path d="M404 143q94-9 154-4t121-2q109 2 221-7v10q-161 11-228 6t-127 2q-91 3-141-5Z" fill="#efb8b0" opacity=".62"/>
+  <path d="M0 160q101-10 199 4t176 0q115 11 212 4 142 1 313 4v148H0Z" fill="url(#coast-water)"/>
+  <path d="m0 137 62-6 76-12 18 7 68-15 44 8 12 10 61 7 36 21 71 14H0Z" fill="#716582" opacity=".85"/>
+  <path d="m0 105 58-10 34 5 38-16 56 1 24 13 47 12 18 16 39 9 18 20 53 18 34 12-11 14-77 1-33 12-48-2-23 17-60 3-18 17-44-4-33 19H0Z" fill="url(#coast-stone)"/>
+  <path d="m0 112 57-13 38 5 33-15 54 1 24 10 49 13 15 13-54-12-35 3-21-7-41 8-39-2L0 136Zm18 48 70-27 43 3 21-10 40 3 36-8 34 12-53 5-24 12-33-3-34 13-28-7Zm106 38 30-15 31-1 27-13 32 2 22-16 40 4 26 15 47 9-50 4-45 13-26-7-44 12-47 1Z" fill="#736078" opacity=".65"/>
+  <path d="M0 158q27-13 61-8l19 18 30-5-20 21-20 1-32 23L0 217Zm0 79 46-26 42-2 10 14-20 14-17-2-29 33L0 272Z" fill="#263347"/>
+  <path d="M305 231q69-26 136-20 59 7 107-9 72-23 170-12t182-7m-605 54q76-28 148-20 64 7 114-12 65-17 142-10 112 11 201-4m-664 66q71-15 106-14 91 11 155-10t151-18q117 2 252-14M78 298q129-37 248-25t199-15q97-25 197-17 109 8 178-5m-688 71q96-13 163-12 100 3 170-14 102-24 207-18 76 7 148-12" fill="none" stroke="#d6cbd7" stroke-width="2" opacity=".76"/>
+  <path d="M480 185q64-5 105 0m19-5 91-1m-68 9 144-2m-158 24 81 1m24 2 103-4m-188 14 28-1m59 3 90-3m-354 28 57-10m-351 37 55-10m23 5 77-7m188 27 63-9m25-2 83-7m33 5 78-3" fill="none" stroke="#ead2d5" stroke-width="1.4" opacity=".61"/>
+  <path d="M0 288q55-29 114-39t88-6q53-15 102-9 22 0 46 10-92-2-164 25Q105 295 68 320H0Z" fill="#22364b"/>
+  <path d="M0 291q51-30 116-39m-30 15q83-29 121-20m-132 58q83-36 147-43" fill="none" stroke="#c5b8ca" stroke-width="1.7" opacity=".6"/>
+  <rect width="900" height="320" filter="url(#grain)" opacity=".17" style="mix-blend-mode:soft-light"/>
+</symbol>
+<linearGradient id="market-sky" x2=".7" y2="1"><stop stop-color="#3b526c"/><stop offset="1" stop-color="#97a6a5"/></linearGradient>
+<symbol id="market" viewBox="0 0 240 144">
+  <rect width="240" height="144" fill="url(#market-sky)"/>
+  <path d="M0 7 39 14v67H0Zm35 19 27-8 17 10v58H35Zm137 13h31V9h37v87h-68Z" fill="#536274"/>
+  <path d="M0 92q60-16 125-15t115 8v59H0Z" fill="#4b555d"/>
+  <path d="M68 144q27-24 34-51h24q8 29 45 51Z" fill="#adb1a4"/>
+  <path d="M106 111h-15l-12 6 30-2m3 14 41 4 7 5-51-4m-38-5-19 6" fill="none" stroke="#f2c796" stroke-width="2"/>
+  <path d="M0 54h79l-9 14H0Zm149 0h91v18h-83Z" fill="#be5e59"/><path d="M0 68h70v24H0Zm157 4h83v24h-83Z" fill="#b09368"/>
+  <path d="M0 72h70v9H0Zm159 4h81v8h-81Z" fill="#f0bb78"/>
+  <path d="M7 82v22m52-23v18m108-16v19m57-19v21" stroke="#283c49" stroke-width="4"/>
+  <path d="M84 89q14-29 35-7Z" fill="#eab756"/><path d="M99 86v13m2-7-6 14m10 0-4-9" stroke="#303a49" stroke-width="3"/>
+  <path d="m29 12-8 22m36 2-12 29m57-49-9 27m48-16-8 22m21 10-8 18m73-54-9 29m20 17-9 21m-56 10-9 21m-84-6-7 19m-47-30-6 18" stroke="#dae0d9" stroke-width="1" opacity=".53"/>
+  <rect width="240" height="144" filter="url(#grain)" opacity=".16" style="mix-blend-mode:soft-light"/>
+</symbol>
+<linearGradient id="train-sky" x2="0" y2="1"><stop stop-color="#484d87"/><stop offset="1" stop-color="#d78c94"/></linearGradient>
+<symbol id="train" viewBox="0 0 240 144">
+  <rect width="240" height="144" fill="url(#train-sky)"/>
+  <path d="M0 65q60-16 111 2t129-8v85H0Z" fill="#4a4c71"/>
+  <path d="m0 102 134-24 106 36v30H0Z" fill="#343a54"/>
+  <path d="m0 139 136-59m0 0 104 60M0 125l136-44m0 0 104 44" stroke="#b09cab" stroke-width="1.5" fill="none"/>
+  <path d="M29 76 130 59q14-2 21 8l17 25-36 10L28 94Z" fill="#b9636c"/>
+  <path d="m27 79 106-16v21L27 90Z" fill="#433e59"/><path d="m36 81 13-2v7l-13 2Zm21-3 15-2v8l-15 2Zm23-3 15-2v9l-15 1Zm23-3 20-3v11l-20 1Z" fill="#efbc82"/>
+  <path d="M136 67q8-2 13 6l7 11-19 3Z" fill="#302b47"/><path d="m28 91 103 2 31-5 6 4-36 10-104-8Z" fill="#e6ae91"/>
+  <circle cx="159" cy="91" r="2.8" fill="#fff0b9"/>
+  <path d="M15 61V33h15m178 58V33h-19" stroke="#544765" stroke-width="2" fill="none"/><path d="M15 35h15m160 0h18" stroke="#f2ba97" stroke-width="2"/>
+  <rect width="240" height="144" filter="url(#grain)" opacity=".16" style="mix-blend-mode:soft-light"/>
+</symbol>
+<linearGradient id="coffee-sky" x2=".4" y2="1"><stop stop-color="#91a893"/><stop offset="1" stop-color="#e1d0aa"/></linearGradient>
+<symbol id="coffee" viewBox="0 0 240 144">
+  <rect width="240" height="144" fill="#6e483e"/>
+  <path d="M0 0h240v95H0Z" fill="url(#coffee-sky)"/>
+  <path d="M0 54q31-47 57-14 27-43 61 2 40-31 66 14 38-24 56 2v33H0Z" fill="#627d68" opacity=".8"/>
+  <path d="M0 0h240v9H0Zm0 78h240v10H0Zm49 0V0h6v78Zm137 0V0h7v78Z" fill="#59413c"/>
+  <path d="M0 88h240v56H0Z" fill="#a56d55"/>
+  <ellipse cx="124" cy="119" rx="54" ry="17" fill="#6e483e" opacity=".58"/><ellipse cx="120" cy="116" rx="42" ry="13" fill="#d7ac8a"/>
+  <path d="M143 95q30-13 20 8-8 10-23 7" fill="none" stroke="#efe0c9" stroke-width="6"/>
+  <path d="M92 91q1 29 28 31 27 1 29-31Z" fill="#efe0c9"/><ellipse cx="120" cy="90" rx="29" ry="9" fill="#fff0d5"/><ellipse cx="120" cy="91" rx="24" ry="6" fill="#734638"/>
+  <path d="M106 91q13-6 27 0-10 5-22 0 13 3 15 0" fill="none" stroke="#dbb989" stroke-width="1.5"/>
+  <path d="M110 75q-9-7 1-15m12 16q8-7 1-13" fill="none" stroke="#f9ecce" stroke-width="2" opacity=".69"/>
+  <rect width="240" height="144" filter="url(#grain)" opacity=".16" style="mix-blend-mode:soft-light"/>
+</symbol>
+<linearGradient id="mountain-sky" x2="0" y2="1"><stop stop-color="#7d9bb5"/><stop offset="1" stop-color="#f2c7ab"/></linearGradient>
+<symbol id="mountain" viewBox="0 0 240 144">
+  <rect width="240" height="144" fill="url(#mountain-sky)"/>
+  <circle cx="176" cy="36" r="16" fill="#fbe7b9"/>
+  <path d="m0 98 40-43 20 15 61-54 36 37 17-10 66 51v50H0Z" fill="#697c92"/>
+  <path d="m58 74 63-58 37 37 16-10 29 23-28-11-11 9-13-4-25-27-18 28-8-7-19 16-9-5Z" fill="#e6d8d5"/>
+  <path d="M0 101q60-22 106-5t134-4v52H0Z" fill="#435d67"/>
+  <path d="M0 118q65-19 120-9t120 0v35H0Z" fill="#687f76"/>
+  <path d="M80 144q29-30 64-31l17 1q-28 7-30 30Z" fill="#b3ada2"/>
+  <path d="m22 131 8-22 8 22m-8-14-12 19h24m160-13 10-27 9 27m-9-13-14 19h29" fill="#324954" stroke="#324954" stroke-width="2"/>
+  <rect width="240" height="144" filter="url(#grain)" opacity=".17" style="mix-blend-mode:soft-light"/>
+</symbol>
+<linearGradient id="pool-water" x2="1" y2="1"><stop stop-color="#57aab6"/><stop offset="1" stop-color="#296b9d"/></linearGradient>
+<symbol id="pool" viewBox="0 0 240 144">
+  <rect width="240" height="144" fill="url(#pool-water)"/>
+  <path d="M0 0h240v22H0Z" fill="#f1c6a4"/>
+  <path d="M0 20h240v6H0Z" fill="#f9e2bd"/>
+  <path d="M0 37q22 10 45 0t47 0q19 10 39 1t47-1q30 9 62 1M0 64q28 14 52 0t50 3q22 11 43 0t43 0q26 13 52 0M0 93q32 16 58 0t48 3q29 12 53-3t45 4q22 9 36 3M0 125q27 13 54-1t50 4q26 14 56-4t46 1q22 11 34 3" fill="none" stroke="#b0dada" stroke-width="2" opacity=".67"/>
+  <path d="M120 66q-17-12-25-18m25 18q13-12 18-25m-18 25-1 20m0-8 14 9m-14-4-15 9" fill="none" stroke="#ebad83" stroke-width="6" stroke-linecap="round"/>
+  <path d="m119 76-1 9 6 1 2-7Z" fill="#e45362"/><circle cx="120" cy="60" r="5.5" fill="#b77462"/>
+  <path d="M92 99q12 12 25 3 13 8 24-4m-51 9q13 12 28 5 14 7 28-5m-46-11-7-8m44 10 8-10m-33 8-2-8m16 7 6-7" fill="none" stroke="#e6efea" stroke-width="2"/>
+  <rect width="240" height="144" filter="url(#grain)" opacity=".17" style="mix-blend-mode:soft-light"/>
+</symbol>
+</defs></svg>
+<header class="top">
+  <div class="wrap">
+    <div class="brand"><span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#i-brand"/></svg></span>SmartCompressor</div>
+    <div class="demo">Демонстрация</div>
+  </div>
+</header>
+<main class="wrap">
+  <div class="intro">
+    <h1>Очередь сжатия</h1>
+    <p id="overview">6 файлов в подборке</p>
+  </div>
+  <div class="dashboard">
+    <section class="monitor" id="monitor" aria-label="Текущая обработка"></section>
+    <section class="summary" aria-labelledby="summary-title">
+      <h2 id="summary-title">Итоги сжатия</h2>
+      <div class="saved-lead">
+        <div class="saved-label"><svg class="icon" aria-hidden="true"><use href="#i-check-ring"/></svg>Экономия на копиях</div>
+        <div class="saved-amount" id="saved-amount"></div>
+      </div>
+      <div>
+        <div class="volume" aria-hidden="true"><span class="volume-fill" id="volume-fill"></span></div>
+        <div class="volume-key"><span id="volume-copies"></span><span id="volume-saved"></span></div>
+      </div>
+      <dl class="estimates">
+        <div><dt>Можно сэкономить ещё</dt><dd id="potential"></dd></div>
+        <div><dt>До конца сжатия</dt><dd id="time-left"></dd></div>
+      </dl>
+      <p class="estimate-note" id="estimate-note">Прогноз по доступным файлам</p>
+      <button class="attention" id="attention" type="button"></button>
+    </section>
+  </div>
+  <section class="tray" aria-labelledby="files-title">
+    <div class="tray-top">
+      <h2 id="files-title" tabindex="-1">Остальные файлы</h2>
+      <div class="filters" role="group" aria-label="Фильтры файлов">
+        <button type="button" data-filter="all" aria-pressed="true">Все</button>
+        <button type="button" data-filter="attention" aria-pressed="false">Нужно действие</button>
+        <button type="button" data-filter="saved" aria-pressed="false">Сохранены</button>
+      </div>
+    </div>
+    <ul class="files" id="files"></ul>
+  </section>
+  <p class="foot">Демонстрационные файлы. Действия меняют состояние примера.</p>
+</main>
+<div class="announcement" id="announcement" role="status"></div>
+<div class="toast" id="toast" hidden aria-hidden="true"></div>
+<dialog id="save-dialog" aria-labelledby="save-title" aria-describedby="save-details">
+  <form method="dialog">
+    <h2 id="save-title">Подтвердить сохранение?</h2>
+    <p id="save-details"></p>
+    <div class="dialog-actions">
+      <button class="row-button" value="cancel" autofocus>Отмена</button>
+      <button class="row-button primary" value="confirm">Подтвердить в демо</button>
+    </div>
+  </form>
+</dialog>
+<script>
+const files = [
+  { id: 'coast', title: 'Прилив у скал', type: 'Видео', date: '14 окт', length: '1:24', original: 480, copy: 180, state: 'active', progress: 62, remaining: 110 },
+  { id: 'market', title: 'Рынок под дождём', type: 'Фото', date: '12 окт', original: 24, copy: 8, work: 38, state: 'blocked' },
+  { id: 'train', title: 'Поезд в сумерках', type: 'Видео', date: '11 окт', length: '0:47', original: 210, copy: 78, state: 'ready' },
+  { id: 'coffee', title: 'Кофе у окна', type: 'Фото', date: '10 окт', original: 18, copy: 6, work: 50, state: 'waiting', position: 1 },
+  { id: 'mountain', title: 'Утро в горах', type: 'Фото', date: '8 окт', original: 32, copy: 9, state: 'saved' },
+  { id: 'pool', title: 'Прыжок в бассейн', type: 'Видео', date: '6 окт', length: '0:16', original: 156, copy: 52, state: 'saved' }
+];
+const states = {
+  blocked: { name: 'Заблокировано', icon: 'warn', detail: 'Диск с исходником отключён' },
+  ready: { name: 'Готово к сохранению', icon: 'save', detail: 'Копия ждёт подтверждения' },
+  waiting: { name: 'В очереди', icon: 'clock', detail: 'Сжатие ещё не началось' },
+  saved: { name: 'Копия сохранена', icon: 'check' }
+};
+const stateOrder = ['blocked', 'ready', 'waiting', 'saved'];
+const select = (id) => document.getElementById(id);
+const icon = (name) => '<svg class="icon" aria-hidden="true"><use href="#i-' + name + '"/></svg>';
+const saving = (file) => file.original - file.copy;
+const active = () => files.find((file) => file.state === 'active');
+const dialog = select('save-dialog');
+let filter = 'all';
+let paused = false;
+let pendingSave;
+let toastTimer;
+let queuePosition = 1;
+
+function picture(file, large = false) {
+  const view = file.id === 'coast' ? '0 0 900 320' : '0 0 240 144';
+  const marks = large ? ['tl', 'tr', 'bl', 'br'].map((corner) => '<span class="frame-mark ' + corner + '"></span>').join('') : '';
+  return '<div class="picture" aria-hidden="true"><svg viewBox="' + view + '" preserveAspectRatio="xMidYMid slice"><use href="#' + file.id + '"/></svg>' +
+    marks + (file.length ? '<span class="frame-meta">' + file.length + '</span>' : '') + '</div>';
+}
+function metadata(file) {
+  return file.type + (file.length ? ' ' + file.length : '') + ' / ' + file.date + ' / ' + file.original + ' МБ';
+}
+function focusAfter(id) {
+  const control = select(id);
+  if (control && !control.disabled) control.focus();
+  else select('files-title').focus();
+}
+function renderMonitor() {
+  const file = active();
+  const node = select('monitor');
+  if (!file) {
+    const blocked = files.some((item) => item.state === 'blocked');
+    const ready = files.some((item) => item.state === 'ready');
+    const headline = blocked ? 'Нужен исходник' : ready ? 'Копии готовы' : 'Все копии сохранены';
+    const help = blocked ? 'Подключите диск с исходником, чтобы продолжить.' :
+      ready ? 'Подтвердите сохранение готовых копий в списке файлов.' : 'В очереди больше нет файлов.';
+    node.innerHTML = '<div class="monitor-top"><h2><span class="active-light idle"></span>' + (blocked ? 'Сжатие остановлено' : 'Сжатие завершено') + '</h2></div><div class="empty-monitor">' + icon('check-ring') + '<h3>' + headline + '</h3><p>' + help + '</p></div>';
+    return;
+  }
+  node.innerHTML = '<div class="monitor-top"><h2><span class="active-light' + (paused ? ' idle' : '') + '"></span>' + (paused ? 'Сжатие на паузе' : 'Сейчас сжимается') + '</h2>' +
+    '<button class="quiet" id="step" type="button"' + (paused ? ' disabled' : '') + ' aria-label="Шаг демо: продвинуть сжатие">Шаг демо</button></div>' +
+    picture(file, true) +
+    '<div class="media-line"><div><h3>' + file.title + '</h3><p>' + metadata(file) + '</p></div>' +
+    '<button class="control" id="pause" type="button">' + icon(paused ? 'play' : 'pause') + (paused ? 'Продолжить' : 'Пауза') + '</button></div>' +
+    '<div class="progress"><progress max="100" value="' + file.progress + '" aria-label="Прогресс сжатия: ' + file.title + '"></progress><b aria-hidden="true">' + file.progress + '%</b></div>';
+}
+function timeText(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return (minutes ? minutes + ' <small>мин</small>' : '') + (minutes && remainder ? ' ' : '') + (remainder ? remainder + ' <small>с</small>' : '');
+}
+function renderSummary() {
+  const saved = files.filter((file) => file.state === 'saved');
+  const original = saved.reduce((sum, file) => sum + file.original, 0);
+  const copies = saved.reduce((sum, file) => sum + file.copy, 0);
+  const difference = original - copies;
+  const potential = files.filter((file) => ['active', 'waiting', 'ready'].includes(file.state)).reduce((sum, file) => sum + saving(file), 0);
+  const seconds = files.reduce((sum, file) => sum + (file.state === 'active' ? file.remaining : file.state === 'waiting' ? file.work : 0), 0);
+  const blocked = files.some((file) => file.state === 'blocked');
+  select('saved-amount').innerHTML = difference + ' <span>МБ</span>';
+  select('volume-fill').style.width = (original ? copies / original * 100 : 0) + '%';
+  select('volume-copies').textContent = 'Копии ' + copies + ' МБ';
+  select('volume-saved').textContent = 'Разница ' + difference + ' МБ';
+  select('potential').innerHTML = (potential ? '≈ ' : '') + potential + ' <small>МБ</small>';
+  select('time-left').innerHTML = seconds ? (paused ? 'На паузе' : '≈ ' + timeText(seconds)) : '0 <small>с</small>';
+  const attention = select('attention');
+  attention.hidden = !blocked;
+  select('estimate-note').hidden = !blocked;
+  attention.innerHTML = icon('warn') + 'Нет доступа к 1 исходнику' + icon('down');
+}
+function renderFiles() {
+  const list = files.filter((file) => file.state !== 'active')
+    .filter((file) => filter === 'all' || (filter === 'attention' && ['blocked', 'ready'].includes(file.state)) || file.state === filter)
+    .sort((a, b) => stateOrder.indexOf(a.state) - stateOrder.indexOf(b.state) || (a.position || 0) - (b.position || 0));
+  select('files-title').textContent = active() ? 'Остальные файлы' : 'Файлы';
+  select('files').innerHTML = list.length ? list.map((file) => {
+    const state = states[file.state];
+    let action = '';
+    if (file.state === 'blocked') {
+      action = '<button class="row-button" type="button" data-action="restore" id="action-' + file.id + '" data-id="' + file.id + '">Подключить диск в демо</button>';
+    } else if (file.state === 'ready') {
+      action = '<button class="row-button" type="button" data-action="save" id="action-' + file.id + '" data-id="' + file.id + '">Подтвердить сохранение</button>';
+    } else if (file.state === 'saved') {
+      action = '<span class="weight">−' + saving(file) + ' МБ</span><p class="subweight" aria-label="С ' + file.original + ' до ' + file.copy + ' мегабайт">' + file.original + ' → ' + file.copy + ' МБ</p>';
+    }
+    const hasAction = ['blocked', 'ready'].includes(file.state);
+    return '<li class="file' + (hasAction ? ' has-action' : '') + '">' + picture(file) +
+      '<div class="file-info"><h3>' + file.title + '</h3><p>' + metadata(file) + '</p></div>' +
+      '<div class="file-status"><span class="state ' + file.state + '">' + icon(state.icon) + state.name + '</span>' +
+      (state.detail ? '<p>' + state.detail + '</p>' : '') + '</div><div class="file-action">' + action + '</div></li>';
+  }).join('') : '<li class="empty-list">' + (filter === 'attention' ? 'Здесь появятся файлы, для которых нужно действие.' : 'Здесь появятся сохранённые копии.') + '</li>';
+  document.querySelectorAll('[data-filter]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.filter === filter)));
+}
+function render() {
+  renderMonitor();
+  renderSummary();
+  renderFiles();
+}
+function announce(message) {
+  select('announcement').textContent = message;
+  select('toast').textContent = message;
+  select('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { select('toast').hidden = true; }, 3000);
+}
+function startNext() {
+  const next = files.filter((file) => file.state === 'waiting').sort((a, b) => a.position - b.position)[0];
+  if (next) {
+    next.state = 'active';
+    next.progress = 0;
+    next.remaining = next.work;
+    paused = false;
+  }
+}
+select('monitor').addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  if (button.id === 'pause') {
+    paused = !paused;
+    render();
+    focusAfter('pause');
+    announce(paused ? 'Сжатие на паузе.' : 'Сжатие продолжено.');
+    return;
+  }
+  const file = active();
+  if (button.id === 'step' && file && !paused) {
+    const oldProgress = file.progress;
+    file.progress = Math.min(oldProgress + 22, 100);
+    file.remaining = Math.ceil(file.remaining * (100 - file.progress) / (100 - oldProgress));
+    if (file.progress === 100) {
+      file.state = 'ready';
+      startNext();
+      render();
+      focusAfter(active() ? 'step' : 'action-' + file.id);
+      announce('Копия «' + file.title + '» ждёт подтверждения.');
+    } else {
+      render();
+      focusAfter('step');
+      announce('Прогресс сжатия ' + file.progress + '%.');
+    }
+  }
+});
+select('attention').addEventListener('click', () => {
+  filter = 'attention';
+  renderFiles();
+  focusAfter('action-market');
+});
+document.querySelector('.filters').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-filter]');
+  if (button) {
+    filter = button.dataset.filter;
+    renderFiles();
+  }
+});
+select('files').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-action]');
+  if (!button) return;
+  const file = files.find((item) => item.id === button.dataset.id);
+  if (button.dataset.action === 'restore' && file.state === 'blocked') {
+    file.state = 'waiting';
+    file.position = ++queuePosition;
+    if (!active()) startNext();
+    render();
+    focusAfter('files-title');
+    announce(file.state === 'active' ? 'Диск подключён в демо. Началось сжатие файла «' + file.title + '».' :
+      'Диск подключён в демо. Файл «' + file.title + '» в очереди.');
+  } else if (button.dataset.action === 'save' && file.state === 'ready') {
+    pendingSave = file;
+    dialog.returnValue = 'cancel';
+    select('save-details').textContent = '«' + file.title + '», ' + file.copy + ' МБ. В примере копия получит статус «Копия сохранена».';
+    dialog.showModal();
+  }
+});
+dialog.addEventListener('close', () => {
+  if (dialog.returnValue === 'confirm' && pendingSave) {
+    pendingSave.state = 'saved';
+    render();
+    focusAfter('files-title');
+    announce('Копия «' + pendingSave.title + '» отмечена как сохранённая.');
+  }
+  pendingSave = undefined;
+});
+render();
+</script>
+</body>
+</html>
