@@ -8,10 +8,16 @@ import 'local_jobs.dart';
 import 'media_profile_choice.dart';
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, required this.settings, required this.jobs});
+  const SettingsPage({
+    super.key,
+    required this.settings,
+    required this.jobs,
+    this.embedded = false,
+  });
 
   final AppSettings settings;
   final LocalJobs jobs;
+  final bool embedded;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -212,7 +218,7 @@ class _SettingsPageState extends State<SettingsPage>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Настройки')),
+    appBar: widget.embedded ? null : AppBar(title: const Text('Настройки')),
     body: SafeArea(
       child: ListenableBuilder(
         listenable: changes,

@@ -562,4 +562,54 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+  testWidgets('navigation and Back keep the running batch alive', (
+    tester,
+  ) async {
+    encodingWait = Completer<void>();
+    addTearDown(() async {
+      if (!encodingWait!.isCompleted) encodingWait!.complete();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SmartCompressorApp.theme,
+        home: const LocalWorkspace(),
+      ),
+    );
+    Future<void> waitUntil(bool Function() done) async {
+      for (var i = 0; i < 150 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      expect(done(), isTrue);
+    }
+
+    final start = find.byKey(const Key('start-local'));
+    await waitUntil(() => start.evaluate().isNotEmpty);
+    await tester.ensureVisible(start);
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirm-launch')));
+    await tester.pump();
+    await waitUntil(() => operations.any((call) => call.method == 'encode'));
+    expect(find.text('Файлов: 2  ·  Сохранено: 0'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('workspace-destination-3')));
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.text('Сжать фото и видео'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('workspace-destination-1')));
+    await tester.pump();
+    expect(find.text('Файлов: 2  ·  Сохранено: 0'), findsOneWidget);
+    expect(operations.where((call) => call.method == 'storageRoot').length, 1);
+    encodingWait!.complete();
+    await waitUntil(
+      () => find.text('Файлов: 2  ·  Сохранено: 2').evaluate().isNotEmpty,
+    );
+    expect(operations.where((call) => call.method == 'encode').length, 2);
+    expect(tester.takeException(), isNull);
+  });
 }

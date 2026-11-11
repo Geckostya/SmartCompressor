@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'app_settings.dart';
+import 'workspace_navigation.dart';
+import 'workspace_items.dart';
 import 'destination_dialog.dart';
 import 'gallery_destination.dart';
 import 'settings_page.dart';
@@ -69,12 +71,27 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
   late final Listenable changes;
   bool get keepPhotoMetadata => settings.value.keepPhotoMetadata;
   bool _reviewingLaunch = false;
+  int _section = 0;
+  Set<String>? _launchIds;
+
+  void _showStartedJobs() {
+    final ids = _launchIds;
+    if (ids == null || !mounted) return;
+    if (jobs.items.any(
+      (item) => ids.contains(item.id) && !isSelectionItem(item),
+    )) {
+      _launchIds = null;
+      if (_section == 0) setState(() => _section = 1);
+    }
+  }
+
   bool get canConfigure => !jobs.busy && settings.canEdit && !_reviewingLaunch;
 
   @override
   void initState() {
     super.initState();
     jobs = LocalJobs();
+    jobs.addListener(_showStartedJobs);
     settings = AppSettings();
     changes = Listenable.merge([jobs, settings]);
     unawaited(jobs.initialize());
@@ -83,16 +100,15 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
 
   @override
   void dispose() {
+    jobs.removeListener(_showStartedJobs);
     jobs.dispose();
     settings.dispose();
     super.dispose();
   }
 
-  Future<void> _settings() => Navigator.of(context).push<void>(
-    MaterialPageRoute(
-      builder: (context) => SettingsPage(settings: settings, jobs: jobs),
-    ),
-  );
+  Future<void> _settings() async {
+    setState(() => _section = 3);
+  }
 
   Future<void> _start(bool onComputer) async {
     if (!canConfigure) return;
@@ -110,6 +126,7 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
         onComputer: onComputer,
       );
       if (!confirmed || !mounted) return;
+      _launchIds = selection.map((item) => item.id).toSet();
       await jobs.start(
         photoCompact: preferences.photoCompact,
         videoCompact: preferences.videoCompact,
@@ -123,6 +140,7 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
         expectedReadyIds: selection.map((item) => item.id).toSet(),
       );
     } finally {
+      _launchIds = null;
       if (mounted) setState(() => _reviewingLaunch = false);
     }
   }
@@ -144,177 +162,275 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('SmartCompressor'),
-      actions: [
-        IconButton(
-          key: const Key('open-settings'),
-          tooltip: 'Настройки и помощь',
-          onPressed: _settings,
-          icon: const Icon(Icons.settings_outlined),
-        ),
-      ],
-    ),
-    body: SafeArea(
-      child: ListenableBuilder(
-        listenable: changes,
-        builder: (context, _) {
-          final items = jobs.visibleItems;
-          final ready = items.where((item) => item.phase == LocalPhase.ready);
-          final hasPhotos = ready.any((item) => item.mime == 'image/jpeg');
-          final hasVideo = ready.any((item) => item.mime == 'video/mp4');
-          final keepMetadata = hasPhotos && keepPhotoMetadata;
-          return LayoutBuilder(
-            builder: (context, size) => Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1192),
-                child: ListView(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: size.maxWidth <= 750 ? 15 : 32,
-                    vertical: 12,
-                  ),
-                  children: [
-                    _summary(context, items),
-                    if (!settings.ready || settings.error != null) ...[
-                      const SizedBox(height: 8),
-                      Semantics(
-                        liveRegion: true,
-                        child: Text(settings.error ?? 'Читаем настройки'),
+  Widget build(BuildContext context) => PopScope(
+    canPop: _section == 0,
+    onPopInvokedWithResult: (didPop, result) {
+      if (!didPop) setState(() => _section = 0);
+    },
+    child: Scaffold(
+      appBar: AppBar(
+        title: const Text('SmartCompressor'),
+        leading: _section == 0
+            ? null
+            : BackButton(onPressed: () => setState(() => _section = 0)),
+        actions: [
+          IconButton(
+            key: const Key('open-settings'),
+            tooltip: 'Настройки и помощь',
+            onPressed: _settings,
+            icon: const Icon(Icons.settings_outlined),
+          ),
+        ],
+      ),
+      body: WorkspaceNavigation(
+        selectedIndex: _section,
+        onSelected: (index) => setState(() => _section = index),
+        labels: const ['Сжать', 'Задания', 'Компьютеры', 'Настройки'],
+        icons: const [
+          Icons.compress,
+          Icons.view_list_outlined,
+          Icons.computer_outlined,
+          Icons.settings_outlined,
+        ],
+        child: SafeArea(
+          child: ListenableBuilder(
+            listenable: changes,
+            builder: (context, _) {
+              if (_section == 3) {
+                return SettingsPage(
+                  settings: settings,
+                  jobs: jobs,
+                  embedded: true,
+                );
+              }
+              if (_section == 2) return _computers(context);
+              final allItems = jobs.visibleItems;
+              final items = allItems
+                  .where(
+                    (item) => _section == 0
+                        ? isSelectionItem(item)
+                        : !isSelectionItem(item),
+                  )
+                  .toList();
+              final ready = items.where(
+                (item) => item.phase == LocalPhase.ready,
+              );
+              final hasPhotos = ready.any((item) => item.mime == 'image/jpeg');
+              final hasVideo = ready.any((item) => item.mime == 'video/mp4');
+              final keepMetadata = hasPhotos && keepPhotoMetadata;
+              return LayoutBuilder(
+                builder: (context, size) => Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1192),
+                    child: ListView(
+                      key: PageStorageKey('workspace-$_section'),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: size.maxWidth <= 750 ? 15 : 32,
+                        vertical: 12,
                       ),
-                      if (!settings.ready && !settings.working)
-                        TextButton(
-                          onPressed: _settings,
-                          child: const Text('Открыть настройки'),
-                        ),
-                    ],
-                    const SizedBox(height: 18),
-                    if (jobs.error case final error?) ...[
-                      Semantics(liveRegion: true, child: Text(error)),
-                      const SizedBox(height: 12),
-                    ],
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
                       children: [
-                        FilledButton.icon(
-                          key: const Key('pick-media'),
-                          onPressed: jobs.busy ? null : jobs.select,
-                          icon: const Icon(Icons.add),
-                          label: const Text('Выбрать фото и видео'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: jobs.busy ? null : _computerDialog,
-                          icon: const Icon(Icons.computer_outlined),
-                          label: Text(
-                            jobs.pendingComputer == null
-                                ? 'Компьютер'
-                                : 'Сопряжение не завершено',
+                        if (_section == 1)
+                          _summary(context, items)
+                        else ...[
+                          Text(
+                            'Сжать фото и видео',
+                            style: Theme.of(context).textTheme.headlineSmall,
                           ),
-                        ),
-                        TextButton.icon(
-                          onPressed: jobs.canReadHistory ? _history : null,
-                          icon: const Icon(Icons.history),
-                          label: const Text('История'),
-                        ),
-                        if (jobs.needsResume && !jobs.busy)
-                          OutlinedButton(
-                            onPressed: jobs.resume,
-                            child: Text(
-                              items.any(
-                                    (item) =>
-                                        item.phase ==
-                                            LocalPhase.cancelPending ||
-                                        item.receiptPending,
-                                  )
-                                  ? 'Сверить с ПК'
-                                  : 'Сверить и продолжить',
-                            ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Выберите файлы, проверьте параметры и начните. '
+                            'Оригиналы останутся на месте.',
                           ),
-                        if (jobs.canCancel)
-                          OutlinedButton(
-                            onPressed: _confirmCancel,
-                            child: const Text('Отменить очередь'),
-                          ),
-                        if (items
-                                .where((item) => item.canReviewOriginal)
-                                .length >
-                            1)
-                          OutlinedButton(
-                            onPressed: jobs.busy
-                                ? null
-                                : () => _reviewOriginals(
-                                    items
-                                        .where((item) => item.canReviewOriginal)
-                                        .toList(),
-                                  ),
-                            child: const Text('Выбрать оригиналы для корзины'),
-                          ),
-                      ],
-                    ),
-                    if (items.isEmpty) ...[
-                      const SizedBox(height: 18),
-                      Text(
-                        jobs.busy
-                            ? 'Открываем хранилище или ждём выбора файлов'
-                            : 'JPEG и MP4 с видео H.264. Результат сохраняется отдельной копией.',
-                      ),
-                    ],
-                    if (ready.isNotEmpty) ...[
-                      const SizedBox(height: 18),
-                      _profile(
-                        context,
-                        hasPhotos: hasPhotos,
-                        hasVideo: hasVideo,
-                      ),
-                      if (jobs.computer != null &&
-                          !keepMetadata &&
-                          hasVideo) ...[
-                        const SizedBox(height: 8),
-                        const Text(
-                          'На ПК переменная частота кадров может стать постоянной.',
-                        ),
-                      ],
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 10,
-                        children: [
-                          FilledButton(
-                            key: const Key('start-local'),
-                            onPressed: !canConfigure
-                                ? null
-                                : () => _start(false),
-                            child: Text('Сжать на телефоне (${ready.length})'),
-                          ),
-                          if (jobs.computer != null)
-                            OutlinedButton(
-                              key: const Key('start-computer'),
-                              onPressed: !canConfigure || keepMetadata
-                                  ? null
-                                  : () => _start(true),
-                              child: Text('Сжать на ПК (${ready.length})'),
+                          if (allItems.any((item) => !isSelectionItem(item)))
+                            TextButton.icon(
+                              onPressed: () => setState(() => _section = 1),
+                              icon: const Icon(Icons.view_list_outlined),
+                              label: const Text(
+                                'Перейти к заданиям и результатам',
+                              ),
                             ),
                         ],
-                      ),
-                      if (jobs.computer != null && keepMetadata)
-                        const Text(
-                          'Для сжатия на ПК отключите сохранение даты и геометки.',
+                        if (!settings.ready || settings.error != null) ...[
+                          const SizedBox(height: 8),
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(settings.error ?? 'Читаем настройки'),
+                          ),
+                          if (!settings.ready && !settings.working)
+                            TextButton(
+                              onPressed: _settings,
+                              child: const Text('Открыть настройки'),
+                            ),
+                        ],
+                        const SizedBox(height: 18),
+                        if (jobs.error case final error?) ...[
+                          Semantics(liveRegion: true, child: Text(error)),
+                          const SizedBox(height: 12),
+                        ],
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: [
+                            if (_section == 0)
+                              FilledButton.icon(
+                                key: const Key('pick-media'),
+                                onPressed: jobs.busy ? null : jobs.select,
+                                icon: const Icon(Icons.add),
+                                label: const Text('Выбрать фото и видео'),
+                              ),
+                            if (_section == 1)
+                              TextButton.icon(
+                                onPressed: jobs.canReadHistory
+                                    ? _history
+                                    : null,
+                                icon: const Icon(Icons.history),
+                                label: const Text('История'),
+                              ),
+                            if (jobs.needsResume &&
+                                !jobs.busy &&
+                                (_section == 1 ||
+                                    items.any((item) => item.interrupted)))
+                              OutlinedButton(
+                                onPressed: jobs.resume,
+                                child: Text(
+                                  items.any(
+                                        (item) =>
+                                            item.phase ==
+                                                LocalPhase.cancelPending ||
+                                            item.receiptPending,
+                                      )
+                                      ? 'Сверить с ПК'
+                                      : 'Сверить и продолжить',
+                                ),
+                              ),
+                            if (_section == 1 && jobs.canCancel)
+                              OutlinedButton(
+                                onPressed: _confirmCancel,
+                                child: const Text('Отменить очередь'),
+                              ),
+                            if (_section == 1 &&
+                                items
+                                        .where((item) => item.canReviewOriginal)
+                                        .length >
+                                    1)
+                              OutlinedButton(
+                                onPressed: jobs.busy
+                                    ? null
+                                    : () => _reviewOriginals(
+                                        items
+                                            .where(
+                                              (item) => item.canReviewOriginal,
+                                            )
+                                            .toList(),
+                                      ),
+                                child: const Text(
+                                  'Выбрать оригиналы для корзины',
+                                ),
+                              ),
+                          ],
                         ),
-                    ],
-                    for (final item in items) ...[
-                      const SizedBox(height: 12),
-                      _item(context, item),
-                    ],
-                  ],
+                        if (items.isEmpty) ...[
+                          const SizedBox(height: 18),
+                          Text(
+                            jobs.busy
+                                ? 'Открываем хранилище или ждём выбора файлов'
+                                : _section == 1
+                                ? 'Пока нет заданий. Выберите файлы в разделе «Сжать».'
+                                : 'JPEG и MP4 с видео H.264. Результат сохраняется отдельной копией.',
+                          ),
+                        ],
+                        if (ready.isNotEmpty) ...[
+                          const SizedBox(height: 18),
+                          _profile(
+                            context,
+                            hasPhotos: hasPhotos,
+                            hasVideo: hasVideo,
+                          ),
+                          if (jobs.computer != null &&
+                              !keepMetadata &&
+                              hasVideo) ...[
+                            const SizedBox(height: 8),
+                            const Text(
+                              'На ПК переменная частота кадров может стать постоянной.',
+                            ),
+                          ],
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 10,
+                            children: [
+                              FilledButton(
+                                key: const Key('start-local'),
+                                onPressed: !canConfigure
+                                    ? null
+                                    : () => _start(false),
+                                child: Text(
+                                  'Сжать на телефоне (${ready.length})',
+                                ),
+                              ),
+                              if (jobs.computer != null)
+                                OutlinedButton(
+                                  key: const Key('start-computer'),
+                                  onPressed: !canConfigure || keepMetadata
+                                      ? null
+                                      : () => _start(true),
+                                  child: Text('Сжать на ПК (${ready.length})'),
+                                ),
+                            ],
+                          ),
+                          if (jobs.computer != null && keepMetadata)
+                            const Text(
+                              'Для сжатия на ПК отключите сохранение даты и геометки.',
+                            ),
+                        ],
+                        for (final item in items) ...[
+                          const SizedBox(height: 12),
+                          _item(context, item),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          );
-        },
+              );
+            },
+          ),
+        ),
       ),
     ),
+  );
+
+  Widget _computers(BuildContext context) => ListView(
+    padding: const EdgeInsets.all(24),
+    children: [
+      Text('Компьютеры', style: Theme.of(context).textTheme.headlineSmall),
+      const SizedBox(height: 12),
+      Text(
+        jobs.pendingComputer != null
+            ? 'Сопряжение не завершено. Сверьте подключение со спутником.'
+            : jobs.computer != null
+            ? 'Компьютер сохранён. Перед передачей проверим связь и доверие.'
+            : 'Для сжатия на ПК включите приём в спутнике Windows '
+                  'и скопируйте одноразовое приглашение.',
+      ),
+      const SizedBox(height: 16),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: FilledButton.icon(
+          onPressed: jobs.busy ? null : _computerDialog,
+          icon: const Icon(Icons.computer_outlined),
+          label: Text(
+            jobs.computer != null || jobs.pendingComputer != null
+                ? 'Управлять подключением'
+                : 'Подключить компьютер',
+          ),
+        ),
+      ),
+      const SizedBox(height: 16),
+      const Text('Можно сжимать на телефоне без подключения к компьютеру.'),
+      if (jobs.error case final error?)
+        Semantics(liveRegion: true, child: Text(error)),
+    ],
   );
 
   Widget _summary(BuildContext context, List<LocalItem> items) {
