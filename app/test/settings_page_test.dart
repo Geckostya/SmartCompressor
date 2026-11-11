@@ -79,13 +79,29 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
       await tester.pump();
+      if (finder.evaluate().isEmpty) {
+        await tester.drag(find.byType(Scrollable).last, const Offset(0, -100));
+        await tester.pump();
+      }
     }
     expect(finder, findsOneWidget);
     await tester.pumpAndSettle();
   }
 
+  Future<void> openOptions(WidgetTester tester) async {
+    final options = find.byKey(const PageStorageKey('compression-options'));
+    await waitFor(tester, options);
+    await tester.ensureVisible(options);
+    await tester.tap(options);
+    await tester.pumpAndSettle();
+  }
+
   Future<void> reach(WidgetTester tester, Finder finder) async {
-    await tester.scrollUntilVisible(finder, 250);
+    await tester.scrollUntilVisible(
+      finder,
+      250,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.pumpAndSettle();
     await tester.ensureVisible(finder);
     await tester.pumpAndSettle();
@@ -124,6 +140,7 @@ void main() {
           home: const LocalWorkspace(),
         );
         await tester.pumpWidget(app());
+        await openOptions(tester);
         await waitFor(tester, find.byKey(const Key('photo-metadata-options')));
         await tester.tap(find.byKey(const Key('open-settings')));
         await tester.pumpAndSettle();
@@ -142,7 +159,11 @@ void main() {
         expect(AppPreferences.decode(stored!).photoCompact, isTrue);
         expect(AppPreferences.decode(stored!).videoCompact, isTrue);
         final photoQuality = find.byKey(const Key('photo-profile-quality'));
-        await tester.scrollUntilVisible(photoQuality, -250);
+        await tester.scrollUntilVisible(
+          photoQuality,
+          -250,
+          scrollable: find.byType(Scrollable).last,
+        );
         await tester.pumpAndSettle();
         await tester.tap(photoQuality);
         await tester.pumpAndSettle();
@@ -202,6 +223,7 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
         await tester.pumpWidget(app());
+        await openOptions(tester);
         await waitFor(tester, find.byKey(const Key('photo-metadata-options')));
         await reach(tester, find.byType(SwitchListTile));
         expect(
@@ -235,6 +257,7 @@ void main() {
         home: const LocalWorkspace(),
       ),
     );
+    await openOptions(tester);
     await waitFor(tester, find.byKey(const Key('photo-metadata-options')));
     await reach(tester, find.byKey(const Key('start-local')));
     expect(

@@ -334,7 +334,11 @@ void main() {
       );
       await tester.pump();
     }
-    await tester.scrollUntilVisible(start, 250);
+    await tester.scrollUntilVisible(
+      start,
+      250,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.pumpAndSettle();
     await tester.tap(start);
     await tester.pumpAndSettle();
@@ -510,6 +514,13 @@ void main() {
             () => Future<void>.delayed(const Duration(milliseconds: 10)),
           );
           await tester.pump();
+          if (finder.evaluate().isEmpty) {
+            await tester.drag(
+              find.byType(Scrollable).last,
+              const Offset(0, -100),
+            );
+            await tester.pump();
+          }
         }
         expect(finder, findsOneWidget);
         await tester.pumpAndSettle();
@@ -517,6 +528,11 @@ void main() {
 
       final computer2 = find.byKey(const Key('start-computer'));
       final metadata = find.byType(SwitchListTile);
+      final options = find.byKey(const PageStorageKey('compression-options'));
+      await waitFor(options);
+      await tester.ensureVisible(options);
+      await tester.tap(options);
+      await tester.pumpAndSettle();
       await waitFor(metadata);
       await tester.ensureVisible(metadata);
       await tester.pumpAndSettle();
@@ -537,10 +553,18 @@ void main() {
         find.text('Сжатие с потерями. Размер копии может не уменьшиться.'),
         findsOneWidget,
       );
-      await tester.scrollUntilVisible(computer2, 250);
+      await tester.scrollUntilVisible(
+        computer2,
+        250,
+        scrollable: find.byType(Scrollable).last,
+      );
       await tester.pumpAndSettle();
       expect(tester.widget<OutlinedButton>(computer2).onPressed, isNull);
-      await tester.scrollUntilVisible(find.text('Фото.jpg'), 250);
+      await tester.scrollUntilVisible(
+        find.text('Фото.jpg'),
+        250,
+        scrollable: find.byType(Scrollable).last,
+      );
       final exclude = find.descendant(
         of: find.widgetWithText(Card, 'Фото.jpg'),
         matching: find.text('Исключить'),
@@ -550,7 +574,11 @@ void main() {
       await tester.tap(exclude);
       final computer1 = find.text('Сжать на ПК (1)');
       await waitFor(find.text('Исключён из пакета'));
-      await tester.scrollUntilVisible(computer1, -250);
+      await tester.scrollUntilVisible(
+        computer1,
+        -250,
+        scrollable: find.byType(Scrollable).last,
+      );
       await tester.pumpAndSettle();
       expect(
         tester
@@ -588,7 +616,12 @@ void main() {
     }
 
     final start = find.byKey(const Key('start-local'));
-    await waitUntil(() => start.evaluate().isNotEmpty);
+    await waitUntil(() => operations.any((call) => call.method == 'readPeer'));
+    await tester.scrollUntilVisible(
+      start,
+      250,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.ensureVisible(start);
     await tester.tap(start);
     await tester.pumpAndSettle();
@@ -600,16 +633,27 @@ void main() {
     await tester.pump();
     await tester.binding.handlePopRoute();
     await tester.pump();
-    expect(find.text('Сжать фото и видео'), findsOneWidget);
+    expect(find.byKey(const PageStorageKey('workspace-0')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('workspace-destination-1')));
     await tester.pump();
     expect(find.text('Файлов: 2  ·  Сохранено: 0'), findsOneWidget);
     expect(operations.where((call) => call.method == 'storageRoot').length, 1);
     encodingWait!.complete();
     await waitUntil(
-      () => find.text('Файлов: 2  ·  Сохранено: 2').evaluate().isNotEmpty,
+      () => operations.any((call) => call.method == 'endForegroundWork'),
     );
     expect(operations.where((call) => call.method == 'encode').length, 2);
+    final latest = <String, Map>{};
+    final records = await tester.runAsync(
+      () => File('${root.path}/jobs.jsonl').readAsLines(),
+    );
+    for (final line in records!) {
+      final row = jsonDecode(line) as Map;
+      for (final item in (row['items'] as List? ?? [row])) {
+        latest[item['id'] as String] = item as Map;
+      }
+    }
+    expect(latest.values.every((row) => row['phase'] == 'review'), isTrue);
     expect(tester.takeException(), isNull);
   });
 }

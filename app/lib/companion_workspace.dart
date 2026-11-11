@@ -539,15 +539,23 @@ class _CompanionEntryState extends State<CompanionEntry> {
                           'Выбирайте файлы на телефоне. Здесь видны '
                           'приём, обработка и возврат копий.',
                         ),
-                        TextButton.icon(
-                          onPressed: () => setState(() => _section = 1),
-                          icon: const Icon(Icons.view_list_outlined),
-                          label: Text('Задания: ${jobs.length}'),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: () => setState(() => _section = 1),
+                            icon: const Icon(Icons.view_list_outlined),
+                            label: Text('Задания: ${jobs.length}'),
+                          ),
                         ),
-                        TextButton.icon(
-                          onPressed: () => setState(() => _section = 2),
-                          icon: const Icon(Icons.devices_outlined),
-                          label: const Text('Подключить или проверить телефон'),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: () => setState(() => _section = 2),
+                            icon: const Icon(Icons.devices_outlined),
+                            label: const Text(
+                              'Подключить или проверить телефон',
+                            ),
+                          ),
                         ),
                         if (_storage.needsSetup || _storage.error != null)
                           TextButton(

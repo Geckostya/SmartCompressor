@@ -32,6 +32,7 @@ class WorkspaceNavigation extends StatelessWidget {
           key: ValueKey('workspace-destination-$index'),
           style: TextButton.styleFrom(
             minimumSize: const Size(48, 56),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
             backgroundColor: selectedIndex == index
                 ? Theme.of(context).colorScheme.surfaceContainerHighest
                 : null,
@@ -42,7 +43,11 @@ class WorkspaceNavigation extends StatelessWidget {
             children: [
               Icon(icons[index]),
               const SizedBox(height: 4),
-              Text(labels[index], textAlign: TextAlign.center),
+              Text(
+                labels[index],
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: wide ? 14 : 12),
+              ),
             ],
           ),
         ),

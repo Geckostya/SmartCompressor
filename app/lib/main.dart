@@ -169,7 +169,14 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
     },
     child: Scaffold(
       appBar: AppBar(
-        title: const Text('SmartCompressor'),
+        title: Text(
+          const [
+            'SmartCompressor',
+            'Задания',
+            'Компьютеры',
+            'Настройки',
+          ][_section],
+        ),
         leading: _section == 0
             ? null
             : BackButton(onPressed: () => setState(() => _section = 0)),
@@ -342,10 +349,20 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                         ],
                         if (ready.isNotEmpty) ...[
                           const SizedBox(height: 18),
-                          _profile(
-                            context,
-                            hasPhotos: hasPhotos,
-                            hasVideo: hasVideo,
+                          ExpansionTile(
+                            key: const PageStorageKey('compression-options'),
+                            title: const Text('Параметры сжатия'),
+                            subtitle: const Text(
+                              'Качество, метаданные и место сохранения',
+                            ),
+                            childrenPadding: const EdgeInsets.only(bottom: 12),
+                            children: [
+                              _profile(
+                                context,
+                                hasPhotos: hasPhotos,
+                                hasVideo: hasVideo,
+                              ),
+                            ],
                           ),
                           if (jobs.computer != null &&
                               !keepMetadata &&
