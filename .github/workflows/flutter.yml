@@ -75,3 +75,17 @@ jobs:
           path: ${{ runner.temp }}/smartcompressor-preview/
           if-no-files-found: error
           retention-days: 14
+      - name: Native Windows navigation smoke
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: ./app/tool/verify-windows-navigation.ps1
+      - name: Upload native navigation evidence
+        if: always() && matrix.target == 'windows'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Windows-navigation-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            app/build/verification/windows-navigation-process/
+            app/build/verification/windows-navigation/
+          if-no-files-found: warn
+          retention-days: 14
