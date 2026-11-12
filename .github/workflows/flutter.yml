@@ -122,7 +122,10 @@ jobs:
       - name: Reserve emulator disk space
         shell: bash
         run: |
-          sudo rm -rf /usr/share/dotnet
+          # This disposable Flutter/Android job does not use .NET or CodeQL.
+          # Cold Gradle + system-image downloads need space beyond the AVD.
+          du -sh /usr/share/dotnet /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /opt/hostedtoolcache/CodeQL
           df -h "$HOME" "$RUNNER_TEMP"
       - name: Bound build memory alongside software emulator
         shell: bash
@@ -144,8 +147,8 @@ jobs:
         run: |
           available=$(df -B1 --output=avail "$HOME" | tail -1 | tr -d ' ')
           df -h "$HOME" "$RUNNER_TEMP"
-          if (( available < 8 * 1024 * 1024 * 1024 )); then
-            echo 'Need at least 8 GiB free before creating the test emulator'
+          if (( available < 12 * 1024 * 1024 * 1024 )); then
+            echo 'Need at least 12 GiB free before downloading the image and creating the test emulator'
             exit 1
           fi
       - name: Native Android navigation smoke
