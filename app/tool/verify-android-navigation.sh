@@ -11,7 +11,7 @@ set +e
 bash tool/verify-android-ready.sh 2>&1 | tee "$output/device-readiness.log"
 status=${PIPESTATUS[0]}
 if [[ $status -eq 0 ]]; then
-  timeout --signal=TERM --kill-after=30s 15m flutter test integration_test/android_navigation_test.dart -d emulator-5554 --reporter expanded 2>&1 | tee "$output/process.log"
+  timeout --signal=TERM --kill-after=30s 15m flutter test --no-uninstall integration_test/android_navigation_test.dart -d emulator-5554 --reporter expanded 2>&1 | tee "$output/process.log"
   status=${PIPESTATUS[0]}
 fi
 set -e
@@ -40,5 +40,13 @@ if [[ $status -eq 0 && $(find "$output" -maxdepth 1 -name '*.png' | wc -l) -ne 8
   status=1
 fi
 api=$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')
+if [[ $status -eq 0 ]]; then
+  markers=$(sed -n 's/.*ANDROID_NAVIGATION_SCREENSHOT //p' "$output/process.log" | tr -d '\r' | sort -u | wc -l)
+  if [[ $markers -ne 8 ]]; then
+    echo 'Missing current-run screenshot markers'
+    status=1
+  fi
+  python3 tool/verify_png_evidence.py "$output" 8 || status=1
+fi
 printf '{"exit_code":%s,"device":"Android API %s emulator","physical_device":false}\n' "$status" "$api" > "$output/result.json"
 exit "$status"

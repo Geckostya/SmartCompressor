@@ -53,7 +53,7 @@ set +e
 bash tool/verify-android-ready.sh 2>&1 | tee "$output/device-readiness.log"
 status=${PIPESTATUS[0]}
 if [[ $status -eq 0 ]]; then
-  timeout --signal=TERM --kill-after=30s 15m flutter test integration_test/media_catalog_test.dart -d "$serial" --dart-define=SC_CATALOG_EMULATOR=true --dart-define=SC_CATALOG_ACCESS=full --dart-define=SC_CATALOG_EXPECT_MEDIA=true --reporter expanded 2>&1 | tee "$output/process.log"
+  timeout --signal=TERM --kill-after=30s 15m flutter test --no-uninstall integration_test/media_catalog_test.dart -d "$serial" --dart-define=SC_CATALOG_EMULATOR=true --dart-define=SC_CATALOG_ACCESS=full --dart-define=SC_CATALOG_EXPECT_MEDIA=true --reporter expanded 2>&1 | tee "$output/process.log"
   status=${PIPESTATUS[0]}
 fi
 set -e
@@ -78,6 +78,14 @@ done < <(sed -n 's/.*ANDROID_CATALOG_SCREENSHOT //p' "$output/process.log" | tr 
 if [[ $status -eq 0 && $(find "$output" -maxdepth 1 -name '*.png' | wc -l) -ne 2 ]]; then
   echo 'Expected two native catalog screenshots'
   status=1
+fi
+if [[ $status -eq 0 ]]; then
+  markers=$(sed -n 's/.*ANDROID_CATALOG_SCREENSHOT //p' "$output/process.log" | tr -d '\r' | sort -u | wc -l)
+  if [[ $markers -ne 2 ]]; then
+    echo 'Missing current-run screenshot markers'
+    status=1
+  fi
+  python3 tool/verify_png_evidence.py "$output" 2 || status=1
 fi
 printf '{"exit_code":%s,"api":%s,"physical_device":false,"fixtures":"synthetic PNG"}\n' "$status" "$api" > "$output/result.json"
 exit "$status"

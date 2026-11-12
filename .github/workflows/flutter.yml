@@ -55,8 +55,8 @@ jobs:
         working-directory: app
         run: flutter build windows --release
 
-      - name: Test preview packaging
-        run: python -m unittest discover -s app/tool -p test_package_preview.py -v
+      - name: Test preview and evidence validation
+        run: python -m unittest discover -s app/tool -p "test_*.py" -v
       - name: Package installable preview
         env:
           PREVIEW_TARGET: ${{ matrix.target }}
@@ -122,11 +122,10 @@ jobs:
       - name: Reserve emulator disk space
         shell: bash
         run: |
-          # Hosted inventory run 43223847957 measured unused Swift 3.5G and GHC 3.6G.
-          # This disposable Android job uses none of .NET, CodeQL, Swift or Haskell.
+          # This disposable Flutter/Android job does not use .NET or CodeQL.
           # Cold Gradle + system-image downloads need space beyond the AVD.
-          du -sh /usr/share/dotnet /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/.ghcup/ghc 2>/dev/null || true
-          sudo rm -rf /usr/share/dotnet /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/.ghcup/ghc
+          du -sh /usr/share/dotnet /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /opt/hostedtoolcache/CodeQL
           df -h "$HOME" "$RUNNER_TEMP"
       - name: Bound build memory alongside software emulator
         shell: bash
@@ -166,6 +165,7 @@ jobs:
           disable-linux-hw-accel: auto
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
+            set -e
             bash app/tool/verify-android-navigation.sh
             bash app/tool/verify-android-catalog.sh
             bash app/tool/verify-android-core.sh

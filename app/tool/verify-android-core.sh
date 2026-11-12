@@ -13,7 +13,7 @@ set +e
 bash tool/verify-android-ready.sh 2>&1 | tee "$output/device-readiness.log"
 status=${PIPESTATUS[0]}
 if [[ $status -eq 0 ]]; then
-  timeout --signal=TERM --kill-after=30s 20m flutter test integration_test/acceptance_test.dart -d emulator-5554 --reporter expanded 2>&1 | tee "$output/process.log"
+  timeout --signal=TERM --kill-after=30s 20m flutter test --no-uninstall integration_test/acceptance_test.dart -d emulator-5554 --reporter expanded 2>&1 | tee "$output/process.log"
   status=${PIPESTATUS[0]}
 fi
 set -e
