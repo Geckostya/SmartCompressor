@@ -122,10 +122,11 @@ jobs:
       - name: Reserve emulator disk space
         shell: bash
         run: |
-          # This disposable Flutter/Android job does not use .NET or CodeQL.
+          # Hosted inventory run 43223847957 measured unused Swift 3.5G and GHC 3.6G.
+          # This disposable Android job uses none of .NET, CodeQL, Swift or Haskell.
           # Cold Gradle + system-image downloads need space beyond the AVD.
-          du -sh /usr/share/dotnet /opt/hostedtoolcache/CodeQL 2>/dev/null || true
-          sudo rm -rf /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          du -sh /usr/share/dotnet /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/.ghcup/ghc 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/.ghcup/ghc
           df -h "$HOME" "$RUNNER_TEMP"
       - name: Bound build memory alongside software emulator
         shell: bash
