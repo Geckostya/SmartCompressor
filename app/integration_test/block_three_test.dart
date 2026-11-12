@@ -428,12 +428,24 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('workspace-destination-1')));
         await tester.pumpAndSettle();
         expect(find.text('Удалить оригинал…'), findsNothing);
-        await tester.scrollUntilVisible(
-          find.byKey(ValueKey('change-destination-$id')),
-          300,
-          scrollable: find.byType(Scrollable).first,
+        // A built card action can still be below the viewport, behind the
+        // persistent navigation. Scroll until its actual tap target is exposed.
+        final changeDestination = find.byKey(
+          ValueKey('change-destination-$id'),
         );
-        await tester.tap(find.byKey(ValueKey('change-destination-$id')));
+        for (
+          var step = 0;
+          step < 30 && changeDestination.hitTestable().evaluate().isEmpty;
+          step++
+        ) {
+          await tester.drag(
+            find.byType(Scrollable).first,
+            const Offset(0, -150),
+          );
+          await tester.pumpAndSettle();
+        }
+        expect(changeDestination.hitTestable(), findsOneWidget);
+        await tester.tap(changeDestination.hitTestable());
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const Key('destination-album')),

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:smart_compressor/main.dart' as app;
@@ -9,17 +11,29 @@ import 'package:smart_compressor/companion_client.dart';
 import 'package:smart_compressor/companion_server.dart';
 import 'package:smart_compressor/sha256.dart';
 
+import 'support/workspace_ready.dart';
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('launches into the platform entry point', (tester) async {
-    app.main();
-    await tester.pumpAndSettle();
-    if (Platform.isAndroid) {
-      expect(find.text('Сжать фото и видео'), findsOneWidget);
-      expect(find.text('Выбрать фото и видео'), findsOneWidget);
-    } else {
-      expect(find.text('Спутник SmartCompressor'), findsOneWidget);
+    try {
+      app.main();
+      await tester.pumpAndSettle();
+      if (Platform.isAndroid) {
+        await waitForWorkspaceReady(tester);
+        expect(find.text('Сжать фото и видео'), findsOneWidget);
+        expect(find.text('Выбрать фото и видео'), findsOneWidget);
+        // Probe the real serialized native channel before another test stages
+        // a fixture. This must not race startup's readPeer operation.
+        await const MethodChannel('smartcompressor/media')
+            .invokeMethod<String>('readPeer');
+      } else {
+        expect(find.text('Спутник SmartCompressor'), findsOneWidget);
+      }
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
     }
   });
 

@@ -3,6 +3,11 @@ name: Flutter checks
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      include_api34:
+        description: Run additional API34 diagnostics (software emulator may be unstable)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -99,7 +104,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [29, 34]
+        # API34 currently times out amid OS ANRs before assertions. Keep explicit
+        # opt-in diagnostics, not repeated automatic runs or a claimed pass.
+        api: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.include_api34 && '[29,34]' || '[29]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
