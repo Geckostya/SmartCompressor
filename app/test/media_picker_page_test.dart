@@ -78,6 +78,25 @@ class RepeatedCatalog extends FakeCatalog {
   }
 }
 
+class LongNameCatalog extends FakeCatalog {
+  @override
+  Future<CatalogPage> page({
+    MediaKind kind = MediaKind.all,
+    MediaSort sort = MediaSort.largest,
+    int offset = 0,
+  }) async => const CatalogPage(
+    items: [
+      MediaEntry(
+        uri: 'content://long/1',
+        name: 'Очень_длинное_имя_фотографии_с_семейной_прогулки_у_моря.jpg',
+        mime: 'image/jpeg',
+        bytes: 12582912,
+      ),
+    ],
+    hasMore: false,
+  );
+}
+
 void main() {
   testWidgets(
     'permission is requested only by explicit action; fallback stays available',
@@ -344,6 +363,68 @@ void main() {
       } finally {
         handle.dispose();
       }
+    },
+  );
+  testWidgets(
+    '320px at200% supports long filename history sorting and selection',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(() {
+        tester.view.reset();
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaPickerPage(
+            catalog: LongNameCatalog(),
+            history: const {
+              'content://long/1': CatalogHistory(
+                label: 'Есть запись о сжатии',
+                detail: 'Наличие прежней копии сейчас не проверено.',
+              ),
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      Future<void> reveal(Finder target) async {
+        for (
+          var i = 0;
+          i < 40 && target.hitTestable().evaluate().isEmpty;
+          i++
+        ) {
+          await tester.drag(
+            find.byType(CustomScrollView),
+            const Offset(0, -100),
+          );
+          await tester.pumpAndSettle();
+        }
+        expect(target.hitTestable(), findsOneWidget);
+      }
+
+      final dropdown = find.byType(DropdownButtonFormField<MediaSort>);
+      await reveal(dropdown);
+      await tester.tap(dropdown);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Сначала новые').last);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await reveal(find.byType(Checkbox));
+      await tester.tap(find.byType(Checkbox));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('Выбрано: 1/20 · 12.0 МБ'), findsOneWidget);
+      await reveal(find.text('Об истории файла'));
+      await tester.tap(find.text('Об истории файла'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Понятно'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     },
   );
   if (Platform.environment['SC_PICKER_PREVIEW'] case final String output) {

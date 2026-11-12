@@ -124,6 +124,30 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet
           df -h "$HOME" "$RUNNER_TEMP"
+      - name: Bound build memory alongside software emulator
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.gradle"
+          cat >> "$HOME/.gradle/gradle.properties" <<'PROPERTIES'
+          org.gradle.jvmargs=-Xmx2G -XX:MaxMetaspaceSize=1G
+          org.gradle.workers.max=2
+          kotlin.compiler.execution.strategy=in-process
+          PROPERTIES
+      - name: Warm Android build before timed emulator tests
+        working-directory: app
+        run: |
+          flutter build apk --debug
+          cd android
+          ./gradlew --stop
+      - name: Verify emulator disk budget after build
+        shell: bash
+        run: |
+          available=$(df -B1 --output=avail "$HOME" | tail -1 | tr -d ' ')
+          df -h "$HOME" "$RUNNER_TEMP"
+          if (( available < 8 * 1024 * 1024 * 1024 )); then
+            echo 'Need at least 8 GiB free before creating the test emulator'
+            exit 1
+          fi
       - name: Native Android navigation smoke
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:

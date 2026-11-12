@@ -50,9 +50,21 @@ if (( scanned < 5 )); then
   exit 1
 fi
 set +e
-timeout --signal=TERM --kill-after=30s 15m flutter test integration_test/media_catalog_test.dart -d "$serial" --dart-define=SC_CATALOG_EMULATOR=true --dart-define=SC_CATALOG_ACCESS=full --dart-define=SC_CATALOG_EXPECT_MEDIA=true --reporter expanded 2>&1 | tee "$output/process.log"
+bash tool/verify-android-ready.sh 2>&1 | tee "$output/device-readiness.log"
 status=${PIPESTATUS[0]}
+if [[ $status -eq 0 ]]; then
+  timeout --signal=TERM --kill-after=30s 15m flutter test integration_test/media_catalog_test.dart -d "$serial" --dart-define=SC_CATALOG_EMULATOR=true --dart-define=SC_CATALOG_ACCESS=full --dart-define=SC_CATALOG_EXPECT_MEDIA=true --reporter expanded 2>&1 | tee "$output/process.log"
+  status=${PIPESTATUS[0]}
+fi
 set -e
+if [[ $status -ne 0 ]]; then
+  # Disposable emulator only. Capture app/runtime startup diagnostics without
+  # changing renderer, device security, permissions, or test assertions.
+  timeout 15s adb -s emulator-5554 logcat -d -v threadtime Flutter:V flutter:V AndroidRuntime:E ActivityManager:I SystemServer:E libc:F '*:S' > "$output/logcat.log" 2>&1 || true
+  timeout 15s adb -s emulator-5554 logcat -b crash -d > "$output/crash.log" 2>&1 || true
+  timeout 15s adb -s emulator-5554 shell service list > "$output/services.log" 2>&1 || true
+  timeout 15s adb -s emulator-5554 shell dumpsys meminfo com.example.smart_compressor > "$output/meminfo.log" 2>&1 || true
+fi
 while IFS= read -r path; do
   if [[ "$path" =~ ^/data/(user/0|data)/com\.example\.smart_compressor/[A-Za-z0-9_./-]+/android-catalog-evidence/[A-Za-z0-9_.-]+\.png$ ]]; then
     file=$(basename "$path")
