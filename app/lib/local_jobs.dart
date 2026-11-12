@@ -733,6 +733,35 @@ class LocalJobs extends ChangeNotifier {
     _requireJournal();
     final selected = await _channel.invokeListMethod<Object?>('pick');
     if (selected == null || selected.isEmpty) return;
+    await _addSelected(selected);
+  });
+
+  /// The catalog re-resolves explicit selections before entering the same
+  /// durable, content-validating staging path as Android's system picker.
+  Future<void> selectCatalog(List<String> uris) => _perform(() async {
+    _requireJournal();
+    if (uris.isEmpty ||
+        uris.length > 20 ||
+        uris.toSet().length != uris.length) {
+      throw const FormatException('Выберите от 1 до 20 разных файлов');
+    }
+    final selected = await _channel.invokeListMethod<Object?>(
+      'catalogResolve',
+      {'uris': uris},
+    );
+    if (selected == null ||
+        selected.length != uris.length ||
+        selected.any((row) => row is! Map || !uris.contains(row['uri'])) ||
+        selected.map((row) => (row! as Map)['uri']).toSet().length !=
+            uris.length) {
+      throw const FormatException(
+        'Выбранные файлы изменились. Откройте выбор снова.',
+      );
+    }
+    await _addSelected(selected);
+  });
+
+  Future<void> _addSelected(List<Object?> selected) async {
     final pending = selected.take(20).map(_selectedItem).toList();
     await _recordAll(pending);
     for (final item in pending) {
@@ -742,7 +771,7 @@ class LocalJobs extends ChangeNotifier {
     if (selected.length > 20) {
       error = 'За один выбор можно добавить до 20 файлов';
     }
-  });
+  }
 
   static LocalItem _selectedItem(Object? row) {
     final source = (row! as Map).cast<String, Object?>();

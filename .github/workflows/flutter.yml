@@ -96,6 +96,10 @@ jobs:
           retention-days: 14
 
   android-navigation:
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 34]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -113,10 +117,17 @@ jobs:
       - name: Resolve locked dependencies
         working-directory: app
         run: flutter pub get --enforce-lockfile
+      # Hosted runner only: this job does not use .NET. The API29 userdata
+      # image has a minimum size larger than disk-size, even with a 2GB request.
+      - name: Reserve emulator disk space
+        shell: bash
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          df -h "$HOME" "$RUNNER_TEMP"
       - name: Native Android navigation smoke
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
-          api-level: 29
+          api-level: ${{ matrix.api }}
           target: default
           arch: x86_64
           profile: pixel_2
@@ -128,14 +139,16 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             bash app/tool/verify-android-navigation.sh
+            bash app/tool/verify-android-catalog.sh
             bash app/tool/verify-android-core.sh
       - name: Upload Android navigation evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Android-navigation-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          name: Android-navigation-evidence-api${{ matrix.api }}-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             app/build/verification/android-navigation/
             app/build/verification/android-core/
+            app/build/verification/android-catalog/
           if-no-files-found: warn
           retention-days: 14

@@ -1,0 +1,374 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:smart_compressor/media_catalog.dart';
+import 'package:smart_compressor/media_picker_page.dart';
+
+class FakeCatalog extends MediaCatalog {
+  CatalogAccess granted = const CatalogAccess(images: 'full', videos: 'full');
+  int requests = 0;
+  bool fail = false;
+  bool failResolve = false;
+  bool changed = false;
+  @override
+  Future<List<Map<String, Object?>>> resolve(List<String> uris) async {
+    if (failResolve) throw StateError("gone");
+    return uris.map((uri) => <String, Object?>{"uri": uri}).toList();
+  }
+
+  @override
+  Future<CatalogAccess> access() async => granted;
+  @override
+  Future<CatalogAccess> requestAccess() async {
+    requests++;
+    return granted;
+  }
+
+  @override
+  Future<CatalogPage> page({
+    MediaKind kind = MediaKind.all,
+    MediaSort sort = MediaSort.largest,
+    int offset = 0,
+  }) async {
+    if (fail) throw StateError('test');
+    return CatalogPage(
+      items: kind == MediaKind.video
+          ? []
+          : List.generate(
+              25,
+              (i) => MediaEntry(
+                uri: 'content://test/$i',
+                name: changed ? 'Обновлено $i.jpg' : 'Фото $i.jpg',
+                mime: 'image/jpeg',
+                bytes: changed ? 10485760 : (i == 0 ? null : 1000000),
+              ),
+            ),
+      hasMore: false,
+    );
+  }
+
+  @override
+  Future<Uint8List?> thumbnail(String uri) async => null;
+}
+
+class RepeatedCatalog extends FakeCatalog {
+  final offsets = <int>[];
+  @override
+  Future<CatalogPage> page({
+    MediaKind kind = MediaKind.all,
+    MediaSort sort = MediaSort.largest,
+    int offset = 0,
+  }) async {
+    offsets.add(offset);
+    return const CatalogPage(
+      items: [
+        MediaEntry(
+          uri: 'content://repeat/1',
+          name: 'Repeat.jpg',
+          mime: 'image/jpeg',
+        ),
+      ],
+      hasMore: true,
+    );
+  }
+}
+
+void main() {
+  testWidgets(
+    'permission is requested only by explicit action; fallback stays available',
+    (tester) async {
+      final catalog = FakeCatalog()
+        ..granted = const CatalogAccess(images: 'denied', videos: 'denied');
+      await tester.pumpWidget(
+        MaterialApp(home: MediaPickerPage(catalog: catalog)),
+      );
+      await tester.pumpAndSettle();
+      expect(catalog.requests, 0);
+      expect(find.text('Выбрать через Android'), findsOneWidget);
+      await tester.tap(find.text('Открыть галерею'));
+      await tester.pumpAndSettle();
+      expect(catalog.requests, 1);
+    },
+  );
+  testWidgets('selection persists across filters and has unknown size', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(home: MediaPickerPage(catalog: FakeCatalog())),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Фото 0.jpg'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('+ неизвестный размер'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Видео'));
+    await tester.pumpAndSettle();
+    expect(find.text('Фото 0.jpg'), findsNothing);
+    await tester.tap(find.text('Выбранные (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Фото 0.jpg'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Сбросить выбор?'), findsOneWidget);
+    await tester.tap(find.text('Остаться'));
+    await tester.pumpAndSettle();
+    expect(find.text('Выбранные (1)'), findsOneWidget);
+  });
+  testWidgets('retry recovers initial error', (tester) async {
+    final catalog = FakeCatalog()..fail = true;
+    await tester.pumpWidget(
+      MaterialApp(home: MediaPickerPage(catalog: catalog)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Повторить'), findsOneWidget);
+    catalog.fail = false;
+    await tester.tap(find.text('Повторить'));
+    await tester.pumpAndSettle();
+    expect(find.text('Фото 0.jpg'), findsOneWidget);
+  });
+  testWidgets('large text on short phone has no overflow', (tester) async {
+    tester.view.physicalSize = const Size(360, 480);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(() {
+      tester.view.reset();
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+    });
+    await tester.pumpWidget(
+      MaterialApp(home: MediaPickerPage(catalog: FakeCatalog())),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -800));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('continue returns selection through guarded route', (
+    tester,
+  ) async {
+    MediaPickerResult? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async {
+              result = await Navigator.push<MediaPickerResult>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => MediaPickerPage(catalog: FakeCatalog()),
+                ),
+              );
+            },
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Фото 0.jpg'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Продолжить'));
+    await tester.pumpAndSettle();
+    expect(result?.entries.single.uri, 'content://test/0');
+  });
+  testWidgets(
+    'selection limit is enforced and lifecycle refresh retains choices',
+    (tester) async {
+      final catalog = FakeCatalog();
+      await tester.pumpWidget(
+        MaterialApp(home: MediaPickerPage(catalog: catalog)),
+      );
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 21; i++) {
+        final target = find.text('Фото $i.jpg');
+        await tester.scrollUntilVisible(
+          target,
+          150,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+      expect(find.textContaining('Выбрано: 20/20'), findsOneWidget);
+      expect(
+        find.text('Можно выбрать до 20 файлов за один раз.'),
+        findsOneWidget,
+      );
+      catalog.granted = const CatalogAccess(images: 'denied', videos: 'denied');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Выбрано: 20/20'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Выбранные (20)'),
+        -300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Выбранные (20)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Фото 0.jpg'), findsOneWidget);
+    },
+  );
+  testWidgets('unavailable source keeps selection for correction', (
+    tester,
+  ) async {
+    final catalog = FakeCatalog()..failResolve = true;
+    await tester.pumpWidget(
+      MaterialApp(home: MediaPickerPage(catalog: catalog)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Фото 0.jpg'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Продолжить'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Не все файлы доступны.'), findsOneWidget);
+    expect(find.text('Выбранные (1)'), findsOneWidget);
+    expect(find.text('Фото 0.jpg'), findsOneWidget);
+  });
+
+  testWidgets('provider repeating page stops and explains incomplete list', (
+    tester,
+  ) async {
+    final catalog = RepeatedCatalog();
+    await tester.pumpWidget(
+      MaterialApp(home: MediaPickerPage(catalog: catalog)),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Показать ещё'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Показать ещё'));
+    await tester.pumpAndSettle();
+    expect(catalog.offsets, [0, 1]);
+    expect(find.text('Показать ещё'), findsNothing);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 800));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Список изменился'), findsOneWidget);
+  });
+  testWidgets(
+    'refresh updates matching selection metadata without dropping unmatched',
+    (tester) async {
+      final catalog = FakeCatalog();
+      await tester.pumpWidget(
+        MaterialApp(home: MediaPickerPage(catalog: catalog)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Выбранные (0)'), findsNothing);
+      await tester.tap(find.text('Фото 0.jpg'));
+      await tester.pumpAndSettle();
+      catalog.changed = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.text('Обновлено 0.jpg'), findsOneWidget);
+      expect(find.textContaining('Выбрано: 1/20 · 10.0 МБ'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Видео'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Выбранные (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Обновлено 0.jpg'), findsOneWidget);
+      expect(
+        find.text(
+          'Данные из прошлого выбора. Доступ проверим перед продолжением.',
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+  if (Platform.environment['SC_PICKER_PREVIEW'] case final String output) {
+    testWidgets('render synthetic picker previews on Linux host', (
+      tester,
+    ) async {
+      final sdk = Platform.environment['FLUTTER_ROOT']!;
+      await tester.runAsync(() async {
+        for (final font in [
+          ('Roboto', 'Roboto-Regular.ttf'),
+          ('MaterialIcons', 'MaterialIcons-Regular.otf'),
+        ]) {
+          final loader = FontLoader(font.$1)
+            ..addFont(
+              File('$sdk/bin/cache/artifacts/material_fonts/${font.$2}')
+                  .readAsBytes()
+                  .then(ByteData.sublistView),
+            );
+          await loader.load();
+        }
+      });
+      final directory = Directory(output)..createSync(recursive: true);
+      for (final variant in [(800.0, 1.0), (480.0, 2.0)]) {
+        for (final denied in [false, true]) {
+          tester.view.physicalSize = Size(360, variant.$1);
+          tester.view.devicePixelRatio = 1;
+          tester.platformDispatcher.textScaleFactorTestValue = variant.$2;
+          final catalog = FakeCatalog();
+          if (denied) {
+            catalog.granted = const CatalogAccess(
+              images: 'denied',
+              videos: 'denied',
+            );
+          }
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: const Key('capture'),
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: ThemeData(
+                  useMaterial3: true,
+                  fontFamily: 'Roboto',
+                  colorScheme: ColorScheme.fromSeed(
+                    seedColor: const Color(0xff40604b),
+                  ),
+                  scaffoldBackgroundColor: const Color(0xfff4f2eb),
+                ),
+                home: MediaPickerPage(catalog: catalog),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          final boundary = tester.renderObject<RenderRepaintBoundary>(
+            find.byKey(const Key('capture')),
+          );
+          await tester.runAsync(() async {
+            final image = await boundary.toImage();
+            final bytes = await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            await File(
+              '${directory.path}/picker-${variant.$1.toInt()}-${variant.$2}-${denied ? "denied" : "populated"}-linux.png',
+            ).writeAsBytes(bytes!.buffer.asUint8List());
+            image.dispose();
+          });
+          if (variant.$2 == 2) {
+            await tester.drag(
+              find.byType(CustomScrollView),
+              const Offset(0, -500),
+            );
+            await tester.pumpAndSettle();
+            expect(tester.takeException(), isNull);
+            await tester.runAsync(() async {
+              final image = await boundary.toImage();
+              final bytes = await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              await File(
+                '${directory.path}/picker-480-2.0-${denied ? "denied" : "populated"}-scrolled-linux.png',
+              ).writeAsBytes(bytes!.buffer.asUint8List());
+              image.dispose();
+            });
+          }
+          await tester.pumpWidget(const SizedBox.shrink());
+        }
+      }
+      tester.view.reset();
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+    });
+  }
+}

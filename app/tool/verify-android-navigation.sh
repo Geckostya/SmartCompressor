@@ -27,5 +27,6 @@ if [[ $status -eq 0 && $(find "$output" -maxdepth 1 -name '*.png' | wc -l) -ne 8
   echo 'Expected eight synthetic navigation screenshots'
   status=1
 fi
-printf '{"exit_code":%s,"device":"Android API 29 emulator","physical_device":false}\n' "$status" > "$output/result.json"
+api=$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')
+printf '{"exit_code":%s,"device":"Android API %s emulator","physical_device":false}\n' "$status" "$api" > "$output/result.json"
 exit "$status"

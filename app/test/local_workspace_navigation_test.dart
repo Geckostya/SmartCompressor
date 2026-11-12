@@ -103,6 +103,8 @@ void main() {
       switch (call.method) {
         case 'storageRoot':
           return root.path;
+        case 'catalogAccess':
+          return {'images': 'denied', 'videos': 'denied'};
         case 'pick':
           return [
             for (final name in ['Первый.jpg', 'Второй.jpg'])
@@ -149,6 +151,8 @@ void main() {
           null,
     );
     await tester.tap(find.byKey(const Key('pick-media')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Выбрать через Android'));
     await pumpUntil(() => calls.any((call) => call.method == 'stage'));
     expect(find.text('Сжать фото и видео'), findsOneWidget);
     final cancel = find.widgetWithText(OutlinedButton, 'Отменить очередь');

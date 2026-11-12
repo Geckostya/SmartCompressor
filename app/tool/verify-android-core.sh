@@ -13,5 +13,6 @@ set +e
 timeout --signal=TERM --kill-after=30s 20m flutter test integration_test/acceptance_test.dart -d emulator-5554 --reporter expanded 2>&1 | tee "$output/process.log"
 status=${PIPESTATUS[0]}
 set -e
-printf '{"exit_code":%s,"device":"Android API 29 emulator","cold_prepare":false,"physical_device":false}\n' "$status" > "$output/result.json"
+api=$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')
+printf '{"exit_code":%s,"device":"Android API %s emulator","cold_prepare":false,"physical_device":false}\n' "$status" "$api" > "$output/result.json"
 exit "$status"

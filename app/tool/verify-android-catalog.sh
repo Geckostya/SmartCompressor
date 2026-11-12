@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+serial=emulator-5554
+if [[ $(adb -s "$serial" shell getprop ro.kernel.qemu | tr -d '\r') != 1 ]]; then
+  echo 'Catalog CI requires a disposable emulator, never a personal device'
+  exit 1
+fi
+cd "$(dirname "$0")/.."
+output=build/verification/android-catalog
+mkdir -p "$output/fixtures"
+# Only generated PNGs, with no personal inputs or metadata.
+python3 - "$output/fixtures" <<'PY'
+import pathlib,struct,sys,zlib
+root=pathlib.Path(sys.argv[1])
+def chunk(kind,data):
+    return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data)&0xffffffff)
+for i in range(5):
+    w,h=32+i*32,32+i*16
+    raw=b''.join(b'\0'+bytes((x*7+y*3+i)%256 for x in range(w*3)) for y in range(h))
+    png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
+    (root/f'sc_catalog_synthetic_{i}.png').write_bytes(png)
+PY
+adb -s "$serial" shell mkdir -p /sdcard/Pictures/SmartCompressorCatalogTest
+for file in "$output"/fixtures/*.png; do
+  name=$(basename "$file")
+  adb -s "$serial" push "$file" "/sdcard/Pictures/SmartCompressorCatalogTest/$name"
+  adb -s "$serial" shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Pictures/SmartCompressorCatalogTest/$name"
+done
+package=com.example.smart_compressor
+api=$(adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')
+# Navigation smoke installed the same debuggable package. Only the ephemeral
+# emulator receives grants; the product requests access by a user action.
+if (( api >= 33 )); then
+  adb -s "$serial" shell pm grant "$package" android.permission.READ_MEDIA_IMAGES
+  adb -s "$serial" shell pm grant "$package" android.permission.READ_MEDIA_VIDEO
+else
+  adb -s "$serial" shell pm grant "$package" android.permission.READ_EXTERNAL_STORAGE
+fi
+sleep 3
+set +e
+timeout --signal=TERM --kill-after=30s 15m flutter test integration_test/media_catalog_test.dart -d "$serial" --dart-define=SC_CATALOG_EMULATOR=true --dart-define=SC_CATALOG_ACCESS=full --dart-define=SC_CATALOG_EXPECT_MEDIA=true --reporter expanded 2>&1 | tee "$output/process.log"
+status=${PIPESTATUS[0]}
+set -e
+while IFS= read -r path; do
+  if [[ "$path" =~ ^/data/(user/0|data)/com\.example\.smart_compressor/[A-Za-z0-9_./-]+/android-catalog-evidence/[A-Za-z0-9_.-]+\.png$ ]]; then
+    file=$(basename "$path")
+    adb -s "$serial" exec-out run-as "$package" cat "$path" > "$output/$file" || status=1
+    test -s "$output/$file" || status=1
+  else
+    echo 'Refusing unexpected catalog screenshot path'
+    status=1
+  fi
+done < <(sed -n 's/.*ANDROID_CATALOG_SCREENSHOT //p' "$output/process.log" | tr -d '\r' | sort -u)
+if [[ $status -eq 0 && $(find "$output" -maxdepth 1 -name '*.png' | wc -l) -ne 2 ]]; then
+  echo 'Expected two native catalog screenshots'
+  status=1
+fi
+printf '{"exit_code":%s,"api":%s,"physical_device":false,"fixtures":"synthetic PNG"}\n' "$status" "$api" > "$output/result.json"
+exit "$status"

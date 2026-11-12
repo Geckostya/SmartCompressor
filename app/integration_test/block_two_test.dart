@@ -226,10 +226,12 @@ void main() {
         await tester.scrollUntilVisible(
           find.text('Хранилище и работа ПК'),
           300,
-          scrollable: find.descendant(
-            of: find.byKey(const PageStorageKey('companion-3')),
-            matching: find.byType(Scrollable),
-          ),
+          scrollable: find
+              .descendant(
+                of: find.byKey(const PageStorageKey('companion-3')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
         );
         await tester.tap(find.text('Хранилище и работа ПК'));
         await tester.pumpAndSettle();

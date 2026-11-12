@@ -14,6 +14,8 @@ import 'history_dialogs.dart';
 import 'local_jobs.dart';
 import 'media_profile_choice.dart';
 import 'media_report_dialogs.dart';
+import 'media_catalog.dart';
+import 'media_picker_page.dart';
 import 'selection_thumbnail_view.dart';
 import 'companion_client.dart' show CompanionInvitation;
 import 'device_identity_dialogs.dart';
@@ -73,6 +75,24 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
   bool _reviewingLaunch = false;
   int _section = 0;
   Set<String>? _launchIds;
+
+  Future<void> _pickMedia() async {
+    if (jobs.busy) return;
+    final selection = await Navigator.of(context).push<MediaPickerResult>(
+      MaterialPageRoute(
+        builder: (_) =>
+            MediaPickerPage(history: catalogHistory(jobs.visibleItems)),
+      ),
+    );
+    if (!mounted || selection == null || jobs.busy) return;
+    if (selection.systemPicker) {
+      await jobs.select();
+    } else if (selection.entries.isNotEmpty) {
+      await jobs.selectCatalog(
+        selection.entries.map((entry) => entry.uri).toList(),
+      );
+    }
+  }
 
   void _showStartedJobs() {
     final ids = _launchIds;
@@ -282,7 +302,7 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                             if (_section == 0)
                               FilledButton.icon(
                                 key: const Key('pick-media'),
-                                onPressed: jobs.busy ? null : jobs.select,
+                                onPressed: jobs.busy ? null : _pickMedia,
                                 icon: const Icon(Icons.add),
                                 label: const Text('Выбрать фото и видео'),
                               ),
@@ -680,6 +700,13 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
             ),
             if (item.receiptPending)
               const Text('Квитанция ожидает подтверждения ПК'),
+            if (isSelectionItem(item))
+              if (verifiedCompressionHistory(item, jobs.visibleItems)
+                  case final history?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10, bottom: 6),
+                  child: Text(history),
+                ),
             if (item.phase == LocalPhase.waiting && item.remoteReady)
               const Text('Последний ответ ПК: копия готова'),
             if (item.sourceBytes case final sourceBytes?)

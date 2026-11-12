@@ -36,6 +36,9 @@ class MainActivity : FlutterActivity() {
     private var media: LocalMedia? = null
     private var progress: EventChannel.EventSink? = null
     private var picker: MethodChannel.Result? = null
+    private var catalogPermissionRequest: MethodChannel.Result? = null
+    private val catalog by lazy { MediaCatalog(applicationContext) }
+    private val catalogPermits = kotlinx.coroutines.sync.Semaphore(3)
     private var active: Operation? = null
     private var foreground: ForegroundWorkService.Work? = null
     private var visible = false
@@ -70,6 +73,9 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, "smartcompressor/media").setMethodCallHandler { call, reply ->
             when (call.method) {
                 "storageRoot" -> reply.success(local.root.path)
+                "catalogAccess" -> reply.success(catalog.access())
+                "requestCatalogAccess" -> requestCatalogAccess(reply)
+                "catalogPage", "catalogThumbnail", "catalogResolve" -> catalogCall(local, call, reply)
                 "pick" -> pick(reply, multiple = call.argument<Boolean>("multiple") != false)
                 "beginForegroundWork" -> beginForegroundWork(call, reply)
                 "endForegroundWork" -> {
@@ -106,6 +112,64 @@ class MainActivity : FlutterActivity() {
                 "checkTrash", "reconcileTrash" -> execute(local, call, reply)
                 else -> reply.notImplemented()
             }
+        }
+    }
+
+    private fun requestCatalogAccess(reply: MethodChannel.Result) {
+        if (!visible || catalogPermissionRequest != null || notificationRequest != null || picker != null || trashRequest != null) {
+            reply.error("busy", "Другое системное окно уже открыто", null)
+            return
+        }
+        catalogPermissionRequest = reply
+        try {
+            requestPermissions(catalog.permissions(), CATALOG_PERMISSION)
+        } catch (_: Exception) {
+            catalogPermissionRequest = null
+            reply.error("catalog_unavailable", "Не удалось запросить доступ к медиатеке", null)
+        }
+    }
+
+    private fun catalogCall(local: LocalMedia, call: MethodCall, reply: MethodChannel.Result) {
+        // Bound in-flight decoding too: scrolling must not queue an entire library.
+        if (!catalogPermits.tryAcquire()) {
+            reply.error("catalog_busy", "Дождитесь загрузки медиатеки", null)
+            return
+        }
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    when (call.method) {
+                        "catalogPage" -> catalog.page(
+                            call.argument<String>("kind") ?: "all",
+                            call.argument<String>("sort") ?: "largest",
+                            call.argument<Number>("offset")?.toInt() ?: 0,
+                            call.argument<Number>("limit")?.toInt() ?: 60,
+                        )
+                        "catalogResolve" -> {
+                            val uris = requireNotNull(call.argument<List<String>>("uris"))
+                            require(uris.size in 1..20)
+                            uris.distinct().map { value ->
+                                val uri = catalog.uri(value)
+                                // Opening verifies the current grant; metadata alone is not proof of access.
+                                contentResolver.openAssetFileDescriptor(uri, "r")?.use { }
+                                    ?: error("Media is unavailable")
+                                local.selection(uri)
+                            }
+                        }
+                        else -> catalog.thumbnail(call.text("uri"))
+                    }
+                }
+                reply.success(result)
+            } catch (failure: CancellationException) { throw failure }
+            catch (_: SecurityException) {
+                reply.error("catalog_access", "Доступ изменился. Обновите медиатеку или выберите файл через Android.", null)
+            } catch (_: OutOfMemoryError) {
+                if (call.method == "catalogThumbnail") reply.success(null)
+                else reply.error("resource_limit", "Не хватило памяти для медиатеки", null)
+            } catch (_: Exception) {
+                if (call.method == "catalogThumbnail") reply.success(null)
+                else reply.error("catalog_unavailable", "Медиатека недоступна. Выберите файл через Android.", null)
+            } finally { catalogPermits.release() }
         }
     }
 
@@ -254,7 +318,7 @@ class MainActivity : FlutterActivity() {
 
     @Suppress("DEPRECATION")
     private fun pick(reply: MethodChannel.Result, multiple: Boolean) {
-        if (picker != null) {
+        if (picker != null || catalogPermissionRequest != null) {
             reply.error("picker_busy", "Системное окно выбора уже открыто", null)
             return
         }
@@ -334,7 +398,7 @@ class MainActivity : FlutterActivity() {
 
     @Suppress("DEPRECATION")
     private fun requestTrash(local: LocalMedia, call: MethodCall, reply: MethodChannel.Result) {
-        if (active != null || trashRequest != null) {
+        if (active != null || trashRequest != null || catalogPermissionRequest != null) {
             reply.error("busy", "Дождитесь завершения текущей операции", null)
             return
         }
@@ -453,6 +517,10 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun configureNotifications(reply: MethodChannel.Result) {
+        if (catalogPermissionRequest != null || notificationRequest != null) {
+            reply.error("busy", "Другое системное окно уже открыто", null)
+            return
+        }
         val notifications = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
@@ -475,6 +543,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
+        if (requestCode == CATALOG_PERMISSION) {
+            catalogPermissionRequest?.success(catalog.access())
+            catalogPermissionRequest = null
+        }
         if (requestCode == NOTIFICATIONS) {
             notificationRequest?.success(results.firstOrNull() == PackageManager.PERMISSION_GRANTED)
             notificationRequest = null
@@ -493,6 +565,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        catalogPermissionRequest?.error("catalog_cancelled", "Запрос доступа прерван", null)
+        catalogPermissionRequest = null
         endForegroundWork()
         cancelNativeWork()
         scope.cancel()
@@ -505,5 +579,6 @@ class MainActivity : FlutterActivity() {
         private const val PICK_MEDIA = 410
         private const val TRASH_ORIGINALS = 411
         private const val NOTIFICATIONS = 412
+        private const val CATALOG_PERMISSION = 413
     }
 }
