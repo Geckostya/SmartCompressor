@@ -11,6 +11,7 @@ import 'history_dialogs.dart';
 import 'workspace_navigation.dart';
 import 'device_identity_dialogs.dart';
 import 'companion_storage.dart';
+import 'companion_recovery_hint.dart';
 import 'companion_storage_page.dart';
 
 String _size(int bytes) => '${(bytes / (1024 * 1024)).toStringAsFixed(2)} МиБ';
@@ -744,6 +745,15 @@ class _JobRow extends StatelessWidget {
               textAlign: TextAlign.end,
             ),
           ),
+          if (companionRecoveryHint(
+                job['state'] as String?,
+                job['error'] as String?,
+              )
+              case final hint?)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Text(hint),
+            ),
           if (cancellable ||
               (retained > 0 &&
                   (job['state'] == 'ready' || job['state'] == 'delivered')))

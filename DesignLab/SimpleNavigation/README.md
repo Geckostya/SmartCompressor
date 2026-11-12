@@ -60,3 +60,9 @@
 Повтор снимков из `app`: задайте `FLUTTER_ROOT` (путь SDK), при необходимости `SC_PREVIEW_DIR` (папка кадров), выполните `flutter test --no-pub tool/navigation_preview_test.dart`. По умолчанию кадры сохраняются в `build/navigation-previews`. Для воспроизводимости используются встроенные Roboto/MaterialIcons SDK и вымышленные записи.
 
 Статус сборок Android и Windows для точного commit см. в проверках PR. Сборка не заменяет физический ввод, экранное чтение, реальные медиа и приёмку SC-21.
+
+### Follow-up: blocked Windows jobs
+
+The companion now adds next-step guidance for `storage_wait` and `failed` cards. Known storage waits point to the phone's existing reconciliation action; known terminal failures explain retrying with the source as a new attempt. Unknown errors ask the user to inspect phone-side details without promising recovery. This is guidance only: no new retry, file deletion, network or state-changing action is introduced on Windows.
+
+The Windows cards still use a media-type icon and short job ID rather than a recognizable media preview. Thumbnail design, data flow and native verification remain follow-up work; the navigation PR does not claim to close that gap.

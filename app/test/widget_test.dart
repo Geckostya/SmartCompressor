@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -44,6 +45,60 @@ void main() {
       expect(tester.takeException(), isNull);
     }
     expect(find.text('Хранилище и работа ПК'), findsOneWidget);
+  });
+
+  testWidgets('blocked desktop cards explain phone recovery at large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 800);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(() {
+      tester.view.reset();
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+    });
+    final root = Directory.systemTemp.createTempSync('sc-recovery-hints-');
+    final data = Directory('${root.path}/data')..createSync();
+    File('${data.path}/journal.jsonl').writeAsStringSync(
+      '${[
+        for (final entry in [('a', 'storage_wait'), ('b', 'failed')]) jsonEncode({
+            'job': {'id': entry.$1 * 32, 'state': entry.$2, 'error': 'no_space', 'mime': 'image/jpeg', 'bytes': 5},
+          }),
+      ].join('\n')}\n',
+    );
+    final storage = CompanionStorage(
+      settingsDirectory: Directory('${root.path}/settings'),
+      defaultRoot: data.path,
+      worker: '',
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(storage.close);
+      storage.dispose();
+      root.deleteSync(recursive: true);
+    });
+    await tester.runAsync(() async {
+      await storage.initialize();
+      await storage.useDefault();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SmartCompressorApp.theme,
+        home: CompanionEntry(storage: storage),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('workspace-destination-1')));
+    await tester.pumpAndSettle();
+    final resume = find.textContaining('и нажмите «Сверить и продолжить»');
+    await tester.ensureVisible(resume);
+    expect(resume, findsOneWidget);
+    final retry = find.textContaining(
+      'это запустит новую попытку с исходником',
+    );
+    await tester.ensureVisible(retry);
+    expect(retry, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    expect(storage.server!.online, isFalse);
   });
 
   testWidgets('large text and the keyboard keep invitation actions reachable', (
