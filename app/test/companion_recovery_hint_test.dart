@@ -7,6 +7,7 @@ void main() {
       final hint = companionRecoveryHint('storage_wait', reason)!;
       expect(hint.toLowerCase(), contains('на телефоне'));
       expect(hint, contains('Сверить и продолжить'));
+      expect(hint, contains('Сверить с ПК'));
       expect(hint, isNot(contains('«Повторить»')));
     }
     expect(
