@@ -311,7 +311,11 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                                       : 'Сверить и продолжить',
                                 ),
                               ),
-                            if (_section == 1 && jobs.canCancel)
+                            if (jobs.canCancel &&
+                                (_section == 1 ||
+                                    items.any(
+                                      (item) => item.id == jobs.activeId,
+                                    )))
                               OutlinedButton(
                                 onPressed: _confirmCancel,
                                 child: const Text('Отменить очередь'),

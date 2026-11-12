@@ -53,4 +53,25 @@ jobs:
       - name: Build Windows runner
         if: matrix.target == 'windows'
         working-directory: app
-        run: flutter build windows --debug
+        run: flutter build windows --release
+
+      - name: Test preview packaging
+        run: python -m unittest discover -s app/tool -p test_package_preview.py -v
+      - name: Package installable preview
+        env:
+          PREVIEW_TARGET: ${{ matrix.target }}
+          SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: pwsh
+        run: >-
+          python app/tool/package_preview.py
+          --target "$env:PREVIEW_TARGET"
+          --source "$env:SOURCE_COMMIT"
+          --tested "$env:GITHUB_SHA"
+          --output "$env:RUNNER_TEMP/smartcompressor-preview"
+      - name: Upload private test build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: SmartCompressor-${{ matrix.target }}-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/smartcompressor-preview/
+          if-no-files-found: error
+          retention-days: 14
