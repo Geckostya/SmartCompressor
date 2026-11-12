@@ -369,14 +369,20 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                           ),
                           child: Card(
                             clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              onTap: () => _toggle(entry),
-                              child: Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _Thumbnail(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                CheckboxListTile(
+                                  value: _selected.containsKey(entry.uri),
+                                  onChanged: _resolving || _leaving
+                                      ? null
+                                      : (_) => _toggle(entry),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  secondary: ExcludeSemantics(
+                                    child: _Thumbnail(
                                       key: ValueKey(
                                         '$_generation:${entry.uri}',
                                       ),
@@ -384,44 +390,64 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                                       catalog: _catalog,
                                       entry: entry,
                                     ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            entry.name,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .titleSmall,
-                                          ),
-                                          Text(
-                                            '${entry.mime.startsWith('video/') ? 'Видео' : 'Фото'} · ${_size(entry.bytes)}',
-                                          ),
-                                          if (_unrefreshed.contains(entry.uri))
-                                            const Text(
-                                              'Данные из прошлого выбора. Доступ проверим перед продолжением.',
+                                  ),
+                                  title: Text(entry.name),
+                                  subtitle: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${entry.mime.startsWith('video/') ? 'Видео' : 'Фото'} · ${_size(entry.bytes)}',
+                                      ),
+                                      if (_unrefreshed.contains(entry.uri))
+                                        const Text(
+                                          'Данные из прошлого выбора. Доступ проверим перед продолжением.',
+                                        ),
+                                      if (history != null) Text(history.label),
+                                    ],
+                                  ),
+                                ),
+                                if (history != null)
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(
+                                        left: 12,
+                                        right: 12,
+                                        bottom: 4,
+                                      ),
+                                      child: TextButton.icon(
+                                        style: TextButton.styleFrom(
+                                          minimumSize: const Size(48, 48),
+                                        ),
+                                        icon: const Icon(Icons.info_outline),
+                                        label: Text(
+                                          'Об истории файла',
+                                          semanticsLabel:
+                                              'Об истории файла ${entry.name}',
+                                        ),
+                                        onPressed: () => showDialog<void>(
+                                          context: context,
+                                          builder: (context) => AlertDialog(
+                                            title: Text(history.label),
+                                            content: SingleChildScrollView(
+                                              child: Text(
+                                                '${entry.name}\n\n${history.detail}\n\nСвязь по истории, содержимое не сверено.',
+                                              ),
                                             ),
-                                          if (history != null) ...[
-                                            const SizedBox(height: 4),
-                                            Text(history.label),
-                                            Text(history.detail),
-                                            const Text(
-                                              'Связь по истории, содержимое не сверено.',
-                                            ),
-                                          ],
-                                        ],
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(context),
+                                                child: const Text('Понятно'),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
                                       ),
                                     ),
-                                    Checkbox(
-                                      value: _selected.containsKey(entry.uri),
-                                      onChanged: (_) => _toggle(entry),
-                                      semanticLabel: 'Выбрать ${entry.name}',
-                                    ),
-                                  ],
-                                ),
-                              ),
+                                  ),
+                              ],
                             ),
                           ),
                         );

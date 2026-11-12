@@ -36,7 +36,19 @@ if (( api >= 33 )); then
 else
   adb -s "$serial" shell pm grant "$package" android.permission.READ_EXTERNAL_STORAGE
 fi
-sleep 3
+# Scanning is asynchronous on software-emulated devices. Wait only for the
+# five generated names, rather than racing the provider after a fixed sleep.
+scanned=0
+for attempt in $(seq 1 30); do
+  rows=$(adb -s "$serial" shell "content query --uri content://media/external/file --projection _id --where \"_display_name LIKE 'sc_catalog_synthetic_%'\"" | tr -d '\r')
+  scanned=$(printf '%s\n' "$rows" | grep -c '^Row:' || true)
+  (( scanned >= 5 )) && break
+  sleep 1
+done
+if (( scanned < 5 )); then
+  echo 'Synthetic MediaStore fixtures did not become visible'
+  exit 1
+fi
 set +e
 timeout --signal=TERM --kill-after=30s 15m flutter test integration_test/media_catalog_test.dart -d "$serial" --dart-define=SC_CATALOG_EMULATOR=true --dart-define=SC_CATALOG_ACCESS=full --dart-define=SC_CATALOG_EXPECT_MEDIA=true --reporter expanded 2>&1 | tee "$output/process.log"
 status=${PIPESTATUS[0]}

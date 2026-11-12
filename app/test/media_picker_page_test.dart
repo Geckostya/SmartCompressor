@@ -282,6 +282,70 @@ void main() {
       );
     },
   );
+  testWidgets(
+    'history row has one merged selection control and separate details',
+    (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MediaPickerPage(
+              catalog: RepeatedCatalog(),
+              history: const {
+                'content://repeat/1': CatalogHistory(
+                  label: 'Есть запись о сжатии',
+                  detail: 'Наличие прежней копии сейчас не проверено.',
+                ),
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final tile = find.byType(CheckboxListTile);
+        final node = tester.getSemantics(tile);
+        expect(
+          node.getSemanticsData().flagsCollection.isChecked,
+          isNot(ui.CheckedState.none),
+        );
+        expect(
+          node.getSemanticsData().flagsCollection.isChecked,
+          ui.CheckedState.isFalse,
+        );
+        expect(
+          node.getSemanticsData().hasAction(ui.SemanticsAction.tap),
+          isTrue,
+        );
+        expect(node.getSemanticsData().label, contains('Repeat.jpg'));
+        expect(find.byType(Checkbox), findsOneWidget);
+        expect(
+          find.text('Наличие прежней копии сейчас не проверено.'),
+          findsNothing,
+        );
+        await tester.tap(find.text('Об истории файла'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(
+          find.textContaining('Наличие прежней копии сейчас не проверено.'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Понятно'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Выбрано: 0/20'), findsOneWidget);
+        await tester.tap(find.text('Repeat.jpg'));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .getSemantics(tile)
+              .getSemanticsData()
+              .flagsCollection
+              .isChecked,
+          ui.CheckedState.isTrue,
+        );
+      } finally {
+        handle.dispose();
+      }
+    },
+  );
   if (Platform.environment['SC_PICKER_PREVIEW'] case final String output) {
     testWidgets('render synthetic picker previews on Linux host', (
       tester,
@@ -327,7 +391,15 @@ void main() {
                   ),
                   scaffoldBackgroundColor: const Color(0xfff4f2eb),
                 ),
-                home: MediaPickerPage(catalog: catalog),
+                home: MediaPickerPage(
+                  catalog: catalog,
+                  history: const {
+                    'content://test/0': CatalogHistory(
+                      label: 'Есть запись о сжатии',
+                      detail: 'По этому адресу раньше сжимали файл. Наличие прежней копии сейчас не проверено.',
+                    ),
+                  },
+                ),
               ),
             ),
           );
