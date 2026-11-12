@@ -425,6 +425,8 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('workspace-destination-1')));
+        await tester.pumpAndSettle();
         expect(find.text('Удалить оригинал…'), findsNothing);
         await tester.scrollUntilVisible(
           find.byKey(ValueKey('change-destination-$id')),

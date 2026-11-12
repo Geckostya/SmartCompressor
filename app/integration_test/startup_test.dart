@@ -16,7 +16,7 @@ void main() {
     app.main();
     await tester.pumpAndSettle();
     if (Platform.isAndroid) {
-      expect(find.text('Очередь'), findsOneWidget);
+      expect(find.text('Сжать фото и видео'), findsOneWidget);
       expect(find.text('Выбрать фото и видео'), findsOneWidget);
     } else {
       expect(find.text('Спутник SmartCompressor'), findsOneWidget);

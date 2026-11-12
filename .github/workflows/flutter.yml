@@ -79,6 +79,10 @@ jobs:
         if: matrix.target == 'windows'
         shell: pwsh
         run: ./app/tool/verify-windows-navigation.ps1
+      - name: Native Windows core regression
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: ./app/tool/verify-windows-navigation.ps1 -Target integration_test/acceptance_test.dart -LogName windows-core-process
       - name: Upload native navigation evidence
         if: always() && matrix.target == 'windows'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -86,13 +90,14 @@ jobs:
           name: Windows-navigation-evidence-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             app/build/verification/windows-navigation-process/
+            app/build/verification/windows-core-process/
             app/build/verification/windows-navigation/
           if-no-files-found: warn
           retention-days: 14
 
   android-navigation:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -115,15 +120,22 @@ jobs:
           target: default
           arch: x86_64
           profile: pixel_2
+          disk-size: 2048M
+          ram-size: 2048M
+          heap-size: 512M
           emulator-boot-timeout: 900
           disable-linux-hw-accel: auto
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: bash app/tool/verify-android-navigation.sh
+          script: |
+            bash app/tool/verify-android-navigation.sh
+            bash app/tool/verify-android-core.sh
       - name: Upload Android navigation evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Android-navigation-evidence-${{ github.event.pull_request.head.sha || github.sha }}
-          path: app/build/verification/android-navigation/
+          path: |
+            app/build/verification/android-navigation/
+            app/build/verification/android-core/
           if-no-files-found: warn
           retention-days: 14

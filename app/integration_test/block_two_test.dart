@@ -217,10 +217,19 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        final storageDestination = find.byKey(
+          const ValueKey('workspace-destination-3'),
+        );
+        await tester.ensureVisible(storageDestination);
+        await tester.tap(storageDestination);
+        await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
           find.text('Хранилище и работа ПК'),
           300,
-          scrollable: find.byType(Scrollable).first,
+          scrollable: find.descendant(
+            of: find.byKey(const PageStorageKey('companion-3')),
+            matching: find.byType(Scrollable),
+          ),
         );
         await tester.tap(find.text('Хранилище и работа ПК'));
         await tester.pumpAndSettle();

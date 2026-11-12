@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ $(adb -s emulator-5554 shell getprop ro.kernel.qemu | tr -d '\r') != 1 ]]; then
+  echo 'This CI script requires the disposable Android emulator'
+  exit 1
+fi
 cd "$(dirname "$0")/.."
 output=build/verification/android-navigation
 mkdir -p "$output"
 set +e
-flutter test integration_test/android_navigation_test.dart -d emulator-5554 --reporter expanded 2>&1 | tee "$output/process.log"
+timeout --signal=TERM --kill-after=30s 10m flutter test integration_test/android_navigation_test.dart -d emulator-5554 --reporter expanded 2>&1 | tee "$output/process.log"
 status=${PIPESTATUS[0]}
 set -e
 # Read only the synthetic PNG paths explicitly emitted by this test. run-as
