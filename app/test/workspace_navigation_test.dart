@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_compressor/workspace_navigation.dart';
@@ -53,6 +54,65 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+  }
+  for (final width in [840.0, 1028.0, 1280.0]) {
+    testWidgets('Windows sidebar labels stay whole at 200% / $width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 800);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(() {
+        tester.view.reset();
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+      });
+      const labels = ['Обзор', 'Задания', 'Устройства', 'Хранилище'];
+      const contentKey = Key('workspace-content');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.windows),
+          home: Scaffold(
+            body: WorkspaceNavigation(
+              selectedIndex: 3,
+              onSelected: (_) {},
+              labels: labels,
+              icons: const [
+                Icons.home,
+                Icons.list,
+                Icons.devices,
+                Icons.folder,
+              ],
+              child: const SizedBox.expand(key: contentKey),
+            ),
+          ),
+        ),
+      );
+      for (final label in labels) {
+        final text = find.text(label);
+        expect(text.hitTestable(), findsOneWidget);
+        final paragraph = tester.renderObject<RenderParagraph>(text);
+        final boxes = paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: label.length),
+        );
+        // No last-letter wrap and no clipped/ellipsized label hidden by maxLines.
+        expect(
+          boxes.map((box) => box.top).toSet(),
+          hasLength(1),
+          reason: label,
+        );
+        expect(paragraph.didExceedMaxLines, isFalse, reason: label);
+        expect(
+          paragraph.getMaxIntrinsicWidth(double.infinity),
+          lessThanOrEqualTo(paragraph.size.width + 0.01),
+          reason: label,
+        );
+      }
+      expect(
+        tester.getSize(find.byKey(contentKey)).width,
+        greaterThanOrEqualTo(480),
+      );
+      expect(tester.takeException(), isNull);
+    });
   }
   testWidgets('zero size and short keyboard viewport remain safe', (
     tester,

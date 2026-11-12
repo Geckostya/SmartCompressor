@@ -90,12 +90,20 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('workspace-destination-1')));
     await tester.pumpAndSettle();
     final resume = find.textContaining('и нажмите «Сверить и продолжить»');
-    await tester.ensureVisible(resume);
+    await tester.scrollUntilVisible(
+      resume,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(resume, findsOneWidget);
     final retry = find.textContaining(
       'это запустит новую попытку с исходником',
     );
-    await tester.ensureVisible(retry);
+    await tester.scrollUntilVisible(
+      retry,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(retry, findsOneWidget);
     expect(tester.takeException(), isNull);
     expect(storage.server!.online, isFalse);
