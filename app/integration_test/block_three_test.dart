@@ -455,15 +455,30 @@ void main() {
         FocusManager.instance.primaryFocus?.unfocus();
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.byKey(const Key('save-destination')));
-        await tester.tap(find.byKey(const Key('save-destination')));
-        await tester.pumpAndSettle();
-        final records = journal
+        List<Map> currentRecords() => journal
             .readAsLinesSync()
             .map((s) => jsonDecode(s) as Map)
             .where((j) => j['id'] == id)
             .toList();
+        final recordsBeforeSave = currentRecords().length;
+        await tester.tap(find.byKey(const Key('save-destination')));
+        await tester.pumpAndSettle();
+        // Settled animations do not mean that checkDestination or native
+        // publication has completed. The initial record is already failed;
+        // require a new terminal record before checking the real outcome.
+        final waiting = Stopwatch()..start();
+        var records = currentRecords();
+        while ((records.length <= recordsBeforeSave ||
+                !{'saved', 'failed'}.contains(records.last['phase'])) &&
+            waiting.elapsed < const Duration(seconds: 45)) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 100)),
+          );
+          await tester.pump();
+          records = currentRecords();
+        }
         final saved = records.last;
-        expect(saved['phase'], 'saved');
+        expect(saved['phase'], 'saved', reason: jsonEncode(records));
         expect(saved['attempt'], attempt);
         expect(saved['resultSha256'], encoded['sha256']);
         expect((saved['destination'] as Map)['album'], next.album);
