@@ -97,6 +97,13 @@ void main() {
   }
 
   Future<void> reach(WidgetTester tester, Finder finder) async {
+    if (finder.evaluate().isEmpty) {
+      tester
+          .state<ScrollableState>(find.byType(Scrollable).last)
+          .position
+          .jumpTo(0);
+      await tester.pumpAndSettle();
+    }
     await tester.scrollUntilVisible(
       finder,
       250,
@@ -196,7 +203,7 @@ void main() {
         expect(calls, contains('configureNotifications'));
 
         await reach(tester, find.text('Версия 2.3.4 (17) · Android API 37'));
-        expect(find.textContaining('без оплаты и подписки'), findsOneWidget);
+        expect(find.textContaining('Приложение бесплатно'), findsOneWidget);
         expect(tester.takeException(), isNull);
         if (variant.name == 'phone') {
           infoUnavailable = true;
@@ -207,13 +214,10 @@ void main() {
             find.text('Версия установленного приложения неизвестна'),
             findsOneWidget,
           );
-          await tester.scrollUntilVisible(
-            find.text('Разрешение уведомлений: неизвестно'),
-            -250,
-          );
+          await reach(tester, find.text('Уведомления о прогрессе: неизвестно'));
           await tester.pumpAndSettle();
           expect(
-            find.text('Разрешение уведомлений: неизвестно'),
+            find.text('Уведомления о прогрессе: неизвестно'),
             findsOneWidget,
           );
         }

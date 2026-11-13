@@ -12,9 +12,14 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Size
 import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
+import com.example.smart_compressor.media.MediaValidation
 
 /** Read-only, paged device catalog. Never stages, hashes, or changes library files. */
 internal class MediaCatalog(private val context: Context) {
+    private val checks = AtomicLong()
+    fun cancelChecks() { checks.incrementAndGet() }
     private val resolver get() = context.contentResolver
     private fun granted(permission: String) =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
@@ -64,6 +69,7 @@ internal class MediaCatalog(private val context: Context) {
             MediaStore.Files.FileColumns.MEDIA_TYPE, MediaStore.Video.VideoColumns.DURATION,
         )
         val filter = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (${types.joinToString(",")}) AND " +
+            "${MediaStore.MediaColumns.MIME_TYPE} IN ('image/jpeg','video/mp4') AND " +
             "${MediaStore.MediaColumns.IS_PENDING} = 0" +
             if (Build.VERSION.SDK_INT >= 30) " AND ${MediaStore.MediaColumns.IS_TRASHED} = 0" else ""
         val primary = if (sort == "largest") MediaStore.MediaColumns.SIZE else MediaStore.MediaColumns.DATE_MODIFIED
@@ -122,12 +128,35 @@ internal class MediaCatalog(private val context: Context) {
 
     fun thumbnail(value: String): ByteArray? {
         val uri = uri(value)
-        val bitmap = resolver.loadThumbnail(uri, Size(192, 192), null)
+        val bitmap = resolver.loadThumbnail(uri, Size(384, 384), null)
         try {
             return ByteArrayOutputStream().use {
                 if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 75, it)) null
                 else it.toByteArray().takeIf { bytes -> bytes.size <= 256 * 1024 }
             }
         } finally { bitmap.recycle() }
+    }
+
+    /** Only known history candidates are hashed, one at a time in Flutter.
+     * No library-wide hashing, staging, decoded bitmap, or persistent stale cache. */
+    fun matches(value: String, expected: String): Boolean {
+        require(expected.matches(Regex("[a-f0-9]{64}")))
+        val generation = checks.get()
+        val uri = uri(value)
+        val digest = MessageDigest.getInstance("SHA-256")
+        var total = 0L
+        resolver.openInputStream(uri)?.use { input ->
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+                if (checks.get() != generation) return false
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > MediaValidation.MAX_BYTES) return false
+                digest.update(buffer, 0, count)
+            }
+        } ?: return false
+        return checks.get() == generation &&
+            digest.digest().joinToString("") { "%02x".format(it) } == expected
     }
 }

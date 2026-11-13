@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'sha256.dart';
+import 'media_limits.dart';
 import 'device_identity.dart';
 
 const companionProtocolVersion = 1;
@@ -198,6 +199,7 @@ final class CompanionClient {
     final reserve = capabilities['reserveBytes'] ?? 0;
     final quota = capabilities['quotaAvailable'];
     final aac = capabilities['aac'];
+    final outputReserve = capabilities['outputReserveBytes'];
     if (media is! List ||
         profiles is! List ||
         metadata is! List ||
@@ -208,7 +210,11 @@ final class CompanionClient {
         reserve is! int ||
         reserve < 0 ||
         (quota != null && (quota is! int || quota < 0)) ||
-        (aac != null && aac is! bool)) {
+        (aac != null && aac is! bool) ||
+        (outputReserve != null &&
+            (outputReserve is! int ||
+                outputReserve < 1 ||
+                outputReserve > maximum))) {
       throw const CompanionError('invalid_response');
     }
     if (!media.contains(mime) ||
@@ -219,15 +225,23 @@ final class CompanionClient {
         (mime == 'image/jpeg' && !metadata.contains('strip'))) {
       throw const CompanionError('unsupported_profile');
     }
-    if (bytes == null || bytes < 1 || bytes > maximum) {
+    if (bytes == null ||
+        bytes < 1 ||
+        bytes > maximum ||
+        (mime == 'image/jpeg' && bytes > mediaOutputReserve)) {
       throw const CompanionError('file_limit');
     }
-    if (maximum > available ||
-        reserve > available - maximum ||
-        bytes > available - maximum - reserve) {
+    // Old companions reserve their advertised maximum. New companions bound
+    // output to max(input, advertised floor), retaining the old small-file budget.
+    final outputBudget = outputReserve is int
+        ? max(bytes, outputReserve)
+        : maximum;
+    if (outputBudget > available ||
+        reserve > available - outputBudget ||
+        bytes > available - outputBudget - reserve) {
       throw const CompanionError('no_space');
     }
-    if (quota is int && bytes > quota - maximum) {
+    if (quota is int && bytes > quota - outputBudget) {
       throw const CompanionError('companion_quota');
     }
   }
@@ -283,7 +297,7 @@ final class CompanionClient {
     try {
       await request
           .addStream(input.openRead())
-          .timeout(const Duration(minutes: 10));
+          .timeout(const Duration(hours: 1));
       return await _reply(await request.close().timeout(_timeout));
     } catch (_) {
       request.abort();
@@ -301,7 +315,7 @@ final class CompanionClient {
     bool verifyStoredResult = false,
   }) async {
     if (length < 1 ||
-        length > 256 * 1024 * 1024 ||
+        length > maxMediaBytes ||
         !_digest.hasMatch(expectedHash)) {
       throw const CompanionError('invalid_result');
     }
@@ -313,7 +327,7 @@ final class CompanionClient {
     var created = false;
     try {
       final response = await request.close().timeout(
-        verifyStoredResult ? const Duration(minutes: 2) : _timeout,
+        verifyStoredResult ? const Duration(minutes: 10) : _timeout,
       );
       if (response.statusCode != 200) {
         await _reply(response);

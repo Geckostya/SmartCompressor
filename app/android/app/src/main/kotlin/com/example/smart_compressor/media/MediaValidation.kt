@@ -136,7 +136,8 @@ internal data class MediaDetails(
 }
 
 internal object MediaValidation {
-    const val MAX_BYTES = 256L * 1024 * 1024
+    const val MAX_BYTES = 4L * 1024 * 1024 * 1024
+    const val MAX_PHOTO_BYTES = 256L * 1024 * 1024
     private const val MAX_VIDEO_DURATION = 10 * 60 * 1000L
     private const val MAX_PIXELS = 25_000_000L
 
@@ -148,13 +149,16 @@ internal object MediaValidation {
         report: Boolean = false,
     ): MediaDetails {
         if (!file.isFile || file.length() < 12) bad("Файл пуст или повреждён")
-        if (file.length() > MAX_BYTES) throw MediaProblem("file_limit", "Файл больше 256 МиБ")
+        if (file.length() > MAX_BYTES) throw MediaProblem("file_limit", "Файл больше 4 ГиБ")
         val header = ByteArray(12)
         file.inputStream().use { stream ->
             if (stream.read(header) != header.size) bad("Не удалось прочитать заголовок")
         }
         return when {
-            header[0] == 0xff.toByte() && header[1] == 0xd8.toByte() -> photo(file)
+            header[0] == 0xff.toByte() && header[1] == 0xd8.toByte() -> {
+                if (file.length() > MAX_PHOTO_BYTES) throw MediaProblem("file_limit", "JPEG больше 256 МиБ; предел декодирования — 25 Мп")
+                photo(file)
+            }
             String(header, 4, 4, Charsets.US_ASCII) == "ftyp" &&
                 String(header, 8, 4, Charsets.US_ASCII) != "qt  " -> video(file, decodeSamples, countFrames, checkAudioTiming, report)
             else -> unsupported("Файл повреждён или имеет формат вне JPEG и SDR MP4 с H.264")
@@ -168,6 +172,7 @@ internal object MediaValidation {
             abs(source.durationMs - result.durationMs) > 150
         ) bad("Параметры сохранённой копии отличаются от исходника")
         if (source.frameCount != null && result.frameCount != source.frameCount) {
+            Log.w("SmartCompressor", "Video frame count changed: source=${source.frameCount} result=${result.frameCount}")
             throw MediaProblem(
                 "video_frame_loss",
                 "Не удалось сохранить исходное число кадров. Можно попробовать сжатие на ПК.",

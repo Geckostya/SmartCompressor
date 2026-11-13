@@ -274,6 +274,10 @@ class CompressionEngine(
             // and truncated every longer input to it. The no-arg constructor
             // passes C.TIME_UNSET, i.e. "use the real duration".
             .setMuxerFactory(DefaultMuxer.Factory())
+            // Cold software decoding / seeking large local MP4s can take more
+            // than Media3's default ten seconds before the first output sample.
+            // Keep a finite inactivity watchdog; cancellation polling is unchanged.
+            .setMaxDelayBetweenMuxerSamplesMs(60_000L)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, result: ExportResult) {
                     if (activeId != id || activeCont !== cont) return

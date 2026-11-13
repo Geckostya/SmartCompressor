@@ -1,6 +1,7 @@
 #include "companion_platform.h"
 #include <flutter/standard_method_codec.h>
 #include <shobjidl.h>
+#include <shellapi.h>
 #include <wrl/client.h>
 #include <string>
 #include <vector>
@@ -106,6 +107,36 @@ CreateCompanionPlatformChannel(flutter::BinaryMessenger* messenger, HWND window)
       CoTaskMemFree(path);
       if (utf8.empty()) result->Error("folder_unavailable");
       else result->Success(flutter::EncodableValue(utf8));
+    } else if (call.method_name() == "previewMedia") {
+      const auto* path = call.arguments() ? std::get_if<std::string>(call.arguments()) : nullptr;
+      if (!path || path->empty() || path->size() > 32767 || path->find('\0') != std::string::npos) {
+        result->Error("invalid_argument"); return;
+      }
+      const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+          path->data(), static_cast<int>(path->size()), nullptr, 0);
+      if (length <= 0) { result->Error("invalid_argument"); return; }
+      std::wstring file(length, L'\0');
+      MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path->data(),
+          static_cast<int>(path->size()), file.data(), length);
+      for (auto& ch : file) if (ch == L'/') ch = L'\\';
+      // Only a local absolute media file. No URLs, shell commands or executables.
+      const auto dot = file.find_last_of(L'.');
+      const auto extension = dot == std::wstring::npos ? L"" : file.substr(dot);
+      const DWORD attributes = GetFileAttributesW(file.c_str());
+      if (file.size() < 4 || file[1] != L':' || file[2] != L'\\' ||
+          (extension != L".jpg" && extension != L".mp4") ||
+          attributes == INVALID_FILE_ATTRIBUTES ||
+          (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+        result->Error("invalid_media"); return;
+      }
+      SHELLEXECUTEINFOW open{sizeof(open)};
+      open.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+      open.hwnd = window;
+      open.lpVerb = L"open";
+      open.lpFile = file.c_str();
+      open.nShow = SW_SHOWNORMAL;
+      if (!ShellExecuteExW(&open)) { result->Error("viewer_unavailable"); return; }
+      result->Success();
     } else if (call.method_name() == "setKeepAwake") {
       const auto* enabled = call.arguments() ? std::get_if<bool>(call.arguments()) : nullptr;
       if (!enabled) { result->Error("invalid_argument"); return; }

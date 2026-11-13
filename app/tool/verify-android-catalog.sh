@@ -8,20 +8,24 @@ fi
 cd "$(dirname "$0")/.."
 output=build/verification/android-catalog
 mkdir -p "$output/fixtures"
-# Only generated PNGs, with no personal inputs or metadata.
+# Own synthetic JPEGs, with different comment lengths for sorting. Also add
+# an unsupported PNG: it must never appear among selectable catalog rows.
 python3 - "$output/fixtures" <<'PY'
-import pathlib,struct,sys,zlib
+import base64,pathlib,re,struct,sys,zlib
 root=pathlib.Path(sys.argv[1])
+jpeg=base64.b64decode(re.search(r'"([A-Za-z0-9+/=]+)"', pathlib.Path('integration_test/support/jpeg_fixture.dart').read_text()).group(1))
 def chunk(kind,data):
     return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data)&0xffffffff)
 for i in range(5):
     w,h=32+i*32,32+i*16
     raw=b''.join(b'\0'+bytes((x*7+y*3+i)%256 for x in range(w*3)) for y in range(h))
     png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
-    (root/f'sc_catalog_synthetic_{i}.png').write_bytes(png)
+    comment=bytes([i])*((i+1)*100)
+    (root/f'sc_catalog_synthetic_{i}.jpg').write_bytes(jpeg[:2]+b'\xff\xfe'+struct.pack('>H',len(comment)+2)+comment+jpeg[2:])
+    if i==0: (root/'sc_catalog_synthetic_unsupported.png').write_bytes(png)
 PY
 adb -s "$serial" shell mkdir -p /sdcard/Pictures/SmartCompressorCatalogTest
-for file in "$output"/fixtures/*.png; do
+for file in "$output"/fixtures/*; do
   name=$(basename "$file")
   adb -s "$serial" push "$file" "/sdcard/Pictures/SmartCompressorCatalogTest/$name"
   adb -s "$serial" shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Pictures/SmartCompressorCatalogTest/$name"
@@ -87,5 +91,5 @@ if [[ $status -eq 0 ]]; then
   fi
   python3 tool/verify_png_evidence.py "$output" 2 || status=1
 fi
-printf '{"exit_code":%s,"api":%s,"physical_device":false,"fixtures":"synthetic PNG"}\n' "$status" "$api" > "$output/result.json"
+printf '{"exit_code":%s,"api":%s,"physical_device":false,"fixtures":"synthetic JPEG and unsupported PNG"}\n' "$status" "$api" > "$output/result.json"
 exit "$status"

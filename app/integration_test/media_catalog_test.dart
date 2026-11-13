@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:smart_compressor/main.dart';
 import 'package:smart_compressor/media_picker_page.dart';
+import 'package:smart_compressor/sha256.dart';
+
+import 'support/jpeg_fixture.dart';
 
 /// Run only on a disposable emulator with synthetic MediaStore fixtures.
 /// CI opts in explicitly; this suite never opens permission dialogs or writes
@@ -76,6 +80,7 @@ void main() {
             expect(seen.add(uri.toString()), isTrue);
             expect(row['name'], isA<String>());
             expect(row['mime'], isA<String>());
+            expect(row['mime'], isIn(['image/jpeg', 'video/mp4']));
             expect(row['aliases'], isA<List>());
             if (kind == 'image') expect(uri.pathSegments[1], 'images');
             if (kind == 'video') expect(uri.pathSegments[1], 'video');
@@ -140,6 +145,45 @@ void main() {
       );
     }
   }, skip: skip);
+
+  testWidgets('native history compares actual JPEG bytes instead of its URI', (
+    tester,
+  ) async {
+    final page = (await channel.invokeMapMethod<String, Object?>(
+      'catalogPage',
+      {'kind': 'image', 'sort': 'largest', 'offset': 0, 'limit': 60},
+    ))!;
+    final row = (page['items'] as List).cast<Map>().singleWhere(
+      (row) => row['name'] == 'sc_catalog_synthetic_4.jpg',
+    );
+    final jpeg = base64Decode(jpegQuadrantsBase64);
+    final fixture = <int>[
+      ...jpeg.take(2),
+      0xff,
+      0xfe,
+      0x01,
+      0xf6,
+      ...List.filled(500, 4),
+      ...jpeg.skip(2),
+    ];
+    final request = {'uri': row['uri'], 'sha256': Sha256.of(fixture)};
+    expect(
+      await channel.invokeMethod<bool>('catalogHistoryMatch', request),
+      isTrue,
+    );
+    expect(
+      await channel.invokeMethod<bool>('catalogHistoryMatch', {
+        ...request,
+        'sha256': '0' * 64,
+      }),
+      isFalse,
+    );
+    await channel.invokeMethod<void>('cancelCatalogChecks');
+    expect(
+      await channel.invokeMethod<bool>('catalogHistoryMatch', request),
+      isTrue,
+    );
+  }, skip: skip || !expectMedia);
 
   for (final scale in [1.0, 2.0]) {
     testWidgets('native catalog picker renders and discards at ${scale}x', (
@@ -225,13 +269,13 @@ void main() {
         await tester.ensureVisible(find.byType(Checkbox).first);
         await tester.tap(find.byType(Checkbox).first);
         await tester.pumpAndSettle();
-        expect(find.textContaining('Выбрано: 1/20'), findsOneWidget);
+        expect(find.textContaining('Выбрано: 1 ·'), findsOneWidget);
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         expect(find.text('Сбросить выбор?'), findsOneWidget);
         await tester.tap(find.text('Остаться'));
         await tester.pumpAndSettle();
-        expect(find.textContaining('Выбрано: 1/20'), findsOneWidget);
+        expect(find.textContaining('Выбрано: 1 ·'), findsOneWidget);
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         await tester.tap(find.text('Сбросить выбор'));

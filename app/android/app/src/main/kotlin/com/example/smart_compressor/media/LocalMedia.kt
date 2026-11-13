@@ -62,6 +62,11 @@ internal class LocalMedia(
         return mapOf(
             "uri" to uri.toString(), "name" to (values?.first ?: "Медиафайл"),
             "bytes" to values?.second, "mime" to resolver.getType(uri),
+            "modified" to runCatching {
+                resolver.query(uri, arrayOf(MediaStore.MediaColumns.DATE_MODIFIED), null, null, null)?.use {
+                    if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+                }
+            }.getOrNull(),
         )
     }
 
@@ -89,7 +94,10 @@ internal class LocalMedia(
         val trashSource = if (expectedDigest == null) OriginalTrash.sourceUri(context, uri, kind) else null
         val knownBytes = selection["bytes"] as? Long
         if (knownBytes != null && knownBytes > MediaValidation.MAX_BYTES) {
-            throw MediaProblem("file_limit", "Файл больше 256 МиБ")
+            throw MediaProblem("file_limit", "Файл больше 4 ГиБ")
+        }
+        if (selection["mime"] == "image/jpeg" && knownBytes != null && knownBytes > MediaValidation.MAX_PHOTO_BYTES) {
+            throw MediaProblem("file_limit", "JPEG больше 256 МиБ; предел декодирования — 25 Мп")
         }
         requireSpace(knownBytes?.coerceAtLeast(0) ?: 0)
         val digest = MessageDigest.getInstance("SHA-256")
@@ -199,7 +207,7 @@ internal class LocalMedia(
         val folder = folder(id)
         val input = File(folder, "original")
         val source = withContext(Dispatchers.IO) {
-            if (!input.isFile || input.digest() != originalDigest) {
+            if (!input.isFile || input.digest(cancelled) != originalDigest) {
                 throw MediaProblem("source_changed", "Рабочая копия исходника изменилась")
             }
             requireSpace(input.length())
@@ -815,9 +823,9 @@ internal class LocalMedia(
         require(id.matches(Regex("[a-f0-9]{32}"))) { "Недопустимый идентификатор задания" }
     }
 
-    private fun File.digest(): String {
+    private fun File.digest(cancelled: () -> Boolean = { false }): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        inputStream().use { transfer(it, null, digest) { false } }
+        inputStream().use { transfer(it, null, digest, cancelled = cancelled) }
         return digest.hex()
     }
 
@@ -844,7 +852,8 @@ internal class LocalMedia(
             val size = if (document) readSource { source.read(buffer) } else source.read(buffer)
             if (size == -1) break
             total += size
-            if (total > MediaValidation.MAX_BYTES) throw MediaProblem("file_limit", "Файл больше 256 МиБ")
+            if (total > MediaValidation.MAX_BYTES) throw MediaProblem("file_limit", "Файл больше 4 ГиБ")
+            if (sink != null && total % (8L * 1024 * 1024) < size) requireSpace(0)
             sink?.write(buffer, 0, size)
             digest.update(buffer, 0, size)
         }

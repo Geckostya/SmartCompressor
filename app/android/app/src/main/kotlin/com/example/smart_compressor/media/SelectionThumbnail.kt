@@ -11,7 +11,7 @@ import java.security.MessageDigest
 /** Small, private derivatives of a validated staged input. Never public media. */
 internal class SelectionThumbnail {
     companion object {
-        const val EDGE = 192
+        const val EDGE = 384
         const val MAX_BYTES = 96 * 1024
         private val digestPattern = Regex("^[a-f0-9]{64}$")
     }
@@ -61,9 +61,14 @@ internal class SelectionThumbnail {
             if (bitmap == null) return false
             val bytes = try {
                 check(bitmap.width in 1..EDGE && bitmap.height in 1..EDGE)
-                val output = ByteArrayOutputStream()
-                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 80, output))
-                output.toByteArray().takeIf { it.size in 4..MAX_BYTES }
+                var encoded: ByteArray? = null
+                for (quality in listOf(80, 70, 60)) {
+                    val output = ByteArrayOutputStream()
+                    check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output))
+                    encoded = output.toByteArray().takeIf { it.size in 4..MAX_BYTES }
+                    if (encoded != null) break
+                }
+                encoded
             } finally { bitmap.recycle() } ?: return false
             synchronized(lock) {
                 write(AtomicFile(File(folder, "selection-thumb.jpg")), bytes)

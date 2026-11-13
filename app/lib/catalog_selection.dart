@@ -1,0 +1,34 @@
+import 'package:flutter/services.dart';
+
+/// Keep bridge messages small without limiting the user's selection. Validate
+/// the entire selection before staging any file; never silently truncate it.
+Future<List<Map<String, Object?>>> resolveCatalogSelection(
+  MethodChannel channel,
+  List<String> uris, {
+  bool Function()? cancelled,
+}) async {
+  if (uris.isEmpty || uris.toSet().length != uris.length) {
+    throw const FormatException('Выберите разные файлы');
+  }
+  final result = <Map<String, Object?>>[];
+  for (var offset = 0; offset < uris.length; offset += 20) {
+    if (cancelled?.call() == true) {
+      throw StateError('Проверка выбора отменена');
+    }
+    final batch = uris.skip(offset).take(20).toList();
+    final rows = await channel.invokeListMethod<Object?>('catalogResolve', {
+      'uris': batch,
+    });
+    if (rows == null ||
+        rows.length != batch.length ||
+        rows.any((row) => row is! Map || !batch.contains(row['uri'])) ||
+        rows.map((row) => (row! as Map)['uri']).toSet().length !=
+            batch.length) {
+      throw const FormatException(
+        'Выбранные файлы изменились. Откройте выбор снова.',
+      );
+    }
+    result.addAll(rows.map((row) => (row! as Map).cast<String, Object?>()));
+  }
+  return result;
+}

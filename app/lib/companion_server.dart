@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'companion_client.dart'
     show companionProtocolVersion, isCompanionLanAddress;
 import 'sha256.dart';
+import 'media_limits.dart';
 import 'device_identity.dart';
 import 'storage_failure.dart';
 import 'job_history.dart';
@@ -13,7 +15,7 @@ import 'companion_limits.dart';
 
 typedef Json = Map<String, dynamic>;
 
-const companionMaxFileBytes = 256 * 1024 * 1024;
+const companionMaxFileBytes = maxMediaBytes;
 const companionPort = 43851;
 const companionQuotaBytes = 1024 * 1024 * 1024;
 const _idle = Duration(seconds: 20);
@@ -81,6 +83,49 @@ final class CompanionServer {
     _openStore();
     final result = await _runWorker(['space', root.path]);
     return result['available'] as int;
+  }
+
+  /// Local UI only. A caller never supplies a path or a display name as a path.
+  /// Recheck the managed location and content before handing it to a viewer.
+  Future<File?> jobPreviewFile(String id, String sourceDigest) async {
+    final job = _jobs[id];
+    if (job == null || job['sha256'] != sourceDigest || !_id.hasMatch(id)) {
+      return null;
+    }
+    try {
+      var file = _managedFile(job, _input(job));
+      var expected = sourceDigest;
+      if (file == null) {
+        if (job['resultCleared'] == true || job['resultSha256'] is! String) {
+          return null;
+        }
+        file = _managedResult(job);
+        expected = job['resultSha256'] as String;
+      }
+      if (file == null ||
+          await file.length() > companionMaxFileBytes ||
+          await _fileDigest(file) != expected) {
+        return null;
+      }
+      return file;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Local-only derivative. No media/thumbnail is added to network responses.
+  Future<Uint8List?> jobThumbnail(String id, String sourceDigest) async {
+    try {
+      final file = await jobPreviewFile(id, sourceDigest);
+      if (file == null) return null;
+      final reply = await _runWorker(['thumbnail', file.path]);
+      final value = reply['thumbnail'];
+      if (value is! String || value.length > 132000) return null;
+      final bytes = base64Decode(value);
+      return bytes.length <= 96 * 1024 ? bytes : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   bool get canMoveStore =>
@@ -187,7 +232,7 @@ final class CompanionServer {
         sum + retainedInput + _retainedBytes(job) + _retainedPartialBytes(job),
       'failed' => sum + retainedInput,
       'ready' || 'delivered' => sum + _retainedBytes(job) + retainedInput,
-      _ => sum + (job['bytes'] as int) + companionMaxFileBytes,
+      _ => sum + (job['bytes'] as int) + mediaOutputBudget(job['bytes'] as int),
     };
   });
   List<Json> get jobs => _jobs.values
@@ -802,7 +847,7 @@ final class CompanionServer {
     if (!fileName.hasMatch(name) ||
         !name.endsWith('.${_extension(job)}') ||
         bytes < 1 ||
-        bytes > companionMaxFileBytes ||
+        bytes > mediaOutputBudget(job['bytes'] as int) ||
         !_digest.hasMatch(digest)) {
       _delete(checkpoint);
       return false;
@@ -1103,6 +1148,7 @@ final class CompanionServer {
         'photoMetadata': ['strip'],
         'aac': codecs['aac'] == true,
         'maxBytes': companionMaxFileBytes,
+        'outputReserveBytes': mediaOutputReserve,
         'available': space['available'],
         'reserveBytes': _limits.reserveBytes,
         'quotaAvailable': max(0, _limits.quotaBytes - reservedBytes),
@@ -1165,7 +1211,7 @@ final class CompanionServer {
           latest['state'] == 'cancelled' &&
           resultBytes is int &&
           resultBytes > 0 &&
-          resultBytes <= companionMaxFileBytes &&
+          resultBytes <= mediaOutputBudget(latest['bytes'] as int) &&
           resultHash is String &&
           _digest.hasMatch(resultHash);
       if ((latest['state'] != 'ready' &&
@@ -1238,6 +1284,8 @@ final class CompanionServer {
     final mime = body['mime'];
     final profile = body['profile'];
     final hasAudio = body['hasAudio'];
+    final displayName = body['displayName'];
+    final modified = body['sourceModified'];
     if (bytes is! int ||
         bytes < 1 ||
         hash is! String ||
@@ -1250,10 +1298,18 @@ final class CompanionServer {
         (mime != 'image/jpeg' && mime != 'video/mp4') ||
         profile is! String ||
         (hasAudio != null && (mime != 'video/mp4' || hasAudio is! bool)) ||
-        body['keepPhotoMetadata'] != false) {
+        body['keepPhotoMetadata'] != false ||
+        (displayName != null &&
+            (displayName is! String ||
+                displayName.runes.length > 255 ||
+                RegExp(r'[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]')
+                    .hasMatch(displayName))) ||
+        (modified != null &&
+            (modified is! int || modified < 0 || modified > 253402300799))) {
       throw const _Failure('invalid_manifest', 422);
     }
-    if (bytes > companionMaxFileBytes) {
+    if (bytes > companionMaxFileBytes ||
+        (mime == 'image/jpeg' && bytes > mediaOutputReserve)) {
       throw const _Failure('file_limit', 422);
     }
     if (profile != 'quality' && profile != 'compact') {
@@ -1269,6 +1325,8 @@ final class CompanionServer {
       'bytes': bytes,
       'sha256': hash,
       'hasAudio': ?hasAudio,
+      'displayName': ?displayName,
+      'sourceModified': ?modified,
     };
     final space = await _runWorker(['space', root.path]);
     final codecs = _jobs[id] == null
@@ -1287,7 +1345,12 @@ final class CompanionServer {
               previous['hasAudio'] != hasAudio) ||
           manifest.entries.any(
             (entry) =>
-                entry.key != 'hasAudio' && previous[entry.key] != entry.value,
+                !const [
+                  'hasAudio',
+                  'displayName',
+                  'sourceModified',
+                ].contains(entry.key) &&
+                previous[entry.key] != entry.value,
           )) {
         throw const _Failure('manifest_conflict');
       }
@@ -1315,11 +1378,11 @@ final class CompanionServer {
       throw const _Failure('codec_unavailable', 422);
     }
     if (visibleJobs.length >= 2048 ||
-        reservedBytes + bytes + companionMaxFileBytes > _limits.quotaBytes) {
+        reservedBytes + bytes + mediaOutputBudget(bytes) > _limits.quotaBytes) {
       throw const _Failure('companion_quota', 507);
     }
     if ((space['available'] as int) <
-        bytes + companionMaxFileBytes + _limits.reserveBytes) {
+        bytes + mediaOutputBudget(bytes) + _limits.reserveBytes) {
       throw const _Failure('no_space', 507);
     }
     _folder(manifest).createSync();
@@ -1432,7 +1495,7 @@ final class CompanionServer {
         if (_closed || _jobs[id]!['state'] == 'cancelled') continue;
         final disk = await _runWorker(['space', root.path]);
         if ((disk['available'] as int) <
-            companionMaxFileBytes + _limits.reserveBytes) {
+            mediaOutputBudget(job['bytes'] as int) + _limits.reserveBytes) {
           throw const _Failure('no_space', 507);
         }
         final result = await _runJobWorker(id, [
@@ -1443,7 +1506,7 @@ final class CompanionServer {
         ], const Duration(minutes: 20));
         final bytes = await partial.length();
         if (bytes < 1 ||
-            bytes > companionMaxFileBytes ||
+            bytes > mediaOutputBudget(job['bytes'] as int) ||
             result['bytes'] != bytes ||
             result['mime'] != job['mime']) {
           throw const _Failure('invalid_result');

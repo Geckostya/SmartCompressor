@@ -14,6 +14,7 @@
 #include <winrt/Windows.Media.Transcoding.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Windows.Storage.FileProperties.h>
 
 #include <algorithm>
 #include <array>
@@ -37,7 +38,8 @@ using namespace Windows::Media::MediaProperties;
 using namespace Windows::Media::Transcoding;
 using namespace Windows::Storage;
 
-constexpr uint64_t kMaxBytes = 256ULL * 1024 * 1024;
+constexpr uint64_t kMaxBytes = 4ULL * 1024 * 1024 * 1024;
+constexpr uint64_t kMaxPhotoBytes = 256ULL * 1024 * 1024;
 constexpr uint64_t kReserve = 32ULL * 1024 * 1024;
 constexpr uint64_t kMaxPixels = 25000000;
 constexpr int64_t kMaxDurationMs = 600000;
@@ -363,6 +365,7 @@ Media inspect(const fs::path& path, bool check_audio_timing = false) {
     throw MediaFailure("invalid_media");
   }
   if (header[0] == 0xff && header[1] == 0xd8) {
+    if (bytes > kMaxPhotoBytes) throw MediaFailure("file_limit");
     require_single_jpeg(source, bytes);
     const auto stream = storage_file(path).OpenAsync(FileAccessMode::Read).get();
     const auto decoder = BitmapDecoder::CreateAsync(BitmapDecoder::JpegDecoderId(), stream).get();
@@ -529,6 +532,40 @@ void encode_photo(const fs::path& source, const fs::path& target, bool compact) 
   output.Close();
 }
 
+void thumbnail(const fs::path& source) {
+  checked_size(source);
+  using namespace Windows::Storage::FileProperties;
+  using namespace Windows::Storage::Streams;
+  const auto preview = storage_file(source).GetThumbnailAsync(
+      ThumbnailMode::SingleItem, 384, ThumbnailOptions::ResizeThumbnail).get();
+  if (!preview || preview.Type() != ThumbnailType::Image) throw MediaFailure("thumbnail_unavailable");
+  const auto decoder = BitmapDecoder::CreateAsync(preview).get();
+  if (decoder.OrientedPixelWidth() > 384 || decoder.OrientedPixelHeight() > 384) {
+    throw MediaFailure("thumbnail_unavailable");
+  }
+  const auto pixels = decoder.GetPixelDataAsync(BitmapPixelFormat::Bgra8,
+      BitmapAlphaMode::Ignore, BitmapTransform(), ExifOrientationMode::RespectExifOrientation,
+      ColorManagementMode::ColorManageToSRgb).get().DetachPixelData();
+  InMemoryRandomAccessStream output;
+  BitmapPropertySet settings;
+  settings.Insert(L"ImageQuality", BitmapTypedValue(box_value(0.7f), PropertyType::Single));
+  const auto encoder = BitmapEncoder::CreateAsync(BitmapEncoder::JpegEncoderId(), output, settings).get();
+  encoder.SetPixelData(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore,
+      decoder.OrientedPixelWidth(), decoder.OrientedPixelHeight(), 96, 96, pixels);
+  encoder.FlushAsync().get();
+  if (output.Size() < 4 || output.Size() > 96 * 1024) throw MediaFailure("thumbnail_unavailable");
+  DataReader reader(output.GetInputStreamAt(0));
+  reader.LoadAsync(static_cast<uint32_t>(output.Size())).get();
+  std::vector<uint8_t> bytes(static_cast<size_t>(output.Size()));
+  reader.ReadBytes(bytes);
+  DWORD count = 0;
+  const DWORD flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
+  check_bool(CryptBinaryToStringA(bytes.data(), static_cast<DWORD>(bytes.size()), flags, nullptr, &count));
+  std::string encoded(count, '\0');
+  check_bool(CryptBinaryToStringA(bytes.data(), static_cast<DWORD>(bytes.size()), flags, encoded.data(), &count));
+  std::cout << "{\"thumbnail\":\"" << encoded.c_str() << "\"}\n";
+}
+
 void encode_video(const fs::path& source, const fs::path& target, const Media& media, bool compact) {
   const auto profile = MediaEncodingProfile::CreateMp4(VideoEncodingQuality::HD720p);
   auto video = profile.Video();
@@ -610,6 +647,9 @@ void encode(const fs::path& source, const fs::path& target, const std::wstring_v
   const Media copy = inspect(target, true);
   check_copy(original, copy);
   const auto bytes = checked_size(target);
+  if (bytes > std::max(kMaxPhotoBytes, checked_size(source))) {
+    throw MediaFailure("file_limit");
+  }
   guard.keep = true;
   emit(copy, bytes);
 }
@@ -637,7 +677,9 @@ int wmain(int argc, wchar_t** argv) {
     }
     apply_media_process_limits();
     MediaFoundation foundation;
-    if (argc == 3 && std::wstring_view(argv[1]) == L"inspect") {
+    if (argc == 3 && std::wstring_view(argv[1]) == L"thumbnail") {
+      thumbnail(argv[2]);
+    } else if (argc == 3 && std::wstring_view(argv[1]) == L"inspect") {
       emit(inspect(argv[2]), checked_size(argv[2]));
     } else if (argc == 4 && std::wstring_view(argv[1]) == L"verify") {
       const Media original = inspect(argv[2], true);

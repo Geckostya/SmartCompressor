@@ -257,7 +257,9 @@ void main() {
           server.jobs.singleWhere((job) => job['id'] == ready)['retainedBytes'],
           0,
         );
-        expect(server.reservedBytes, companionMaxFileBytes + 5);
+        // A tiny pending input reserves the advertised output floor, rather
+        // than the new global maximum of 4 GiB for every small job.
+        expect(server.reservedBytes, 256 * 1024 * 1024 + 5);
         expect(
           await client.receipt(ready, receipt(ready)),
           containsPair('resultCleared', true),

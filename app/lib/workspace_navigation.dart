@@ -69,6 +69,10 @@ class WorkspaceNavigation extends StatelessWidget {
           math.min(320, constraints.maxWidth - 481),
         );
       }
+      // A short visible PC label avoids breaking the localized word into an
+      // orphan letter at 320 px / 200%; the accessible name stays complete.
+      String visibleLabel(int index) =>
+          !wide && labels[index] == 'Компьютеры' ? 'ПК' : labels[index];
       Widget destination(int index) => Semantics(
         selected: selectedIndex == index,
         child: TextButton(
@@ -88,7 +92,10 @@ class WorkspaceNavigation extends StatelessWidget {
               Icon(icons[index]),
               const SizedBox(height: 4),
               Text(
-                labels[index],
+                visibleLabel(index),
+                semanticsLabel: visibleLabel(index) == labels[index]
+                    ? null
+                    : labels[index],
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: wide ? 14 : 12),
               ),

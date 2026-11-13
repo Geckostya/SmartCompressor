@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import 'media_catalog.dart';
+import 'media_limits.dart';
 
 class MediaPickerResult {
   const MediaPickerResult(this.entries, {this.systemPicker = false});
@@ -25,11 +26,17 @@ class _MediaPickerPageState extends State<MediaPickerPage>
   final Map<String, MediaEntry> _selected = {};
   final _thumbnails = _ThumbnailPool();
   final Set<String> _unrefreshed = {};
+  final Map<String, CatalogHistory> _verifiedHistory = {};
+  final Set<String> _historyChecked = {};
+  bool _showCompressed = false;
+  bool _checkingHistory = false;
+  bool _previewing = false;
   List<MediaEntry> _items = [];
   CatalogAccess? _access;
   MediaKind _kind = MediaKind.all;
   MediaSort _sort = MediaSort.largest;
   bool _resolving = false;
+  int _resolveVersion = 0;
   bool _busy = false, _more = false, _onlySelected = false, _leaving = false;
   String? _error;
   int _generation = 0;
@@ -43,8 +50,66 @@ class _MediaPickerPageState extends State<MediaPickerPage>
 
   @override
   void dispose() {
+    _cancelHistory();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  Future<void> _cancelHistory() async {
+    try {
+      await _catalog.cancelHistoryChecks();
+    } catch (_) {
+      /* Optional native cancellation. */
+    }
+  }
+
+  Future<void> _checkHistory(int generation) async {
+    if (widget.history.isEmpty) return;
+    if (mounted) setState(() => _checkingHistory = true);
+    for (final entry in _items) {
+      if (!mounted || generation != _generation) return;
+      if (_historyChecked.contains(entry.uri)) continue;
+      final history = historyForMedia(entry, widget.history);
+      if (history == null || history.digest == null) continue;
+      bool matches = false;
+      try {
+        matches = await _catalog.matchesHistory(entry, history);
+      } catch (_) {
+        /* Unknown files stay visible. */
+      }
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _historyChecked.add(entry.uri);
+        if (matches) {
+          _verifiedHistory[entry.uri] = history;
+        } else {
+          _verifiedHistory.remove(entry.uri);
+        }
+      });
+    }
+    if (mounted && generation == _generation) {
+      setState(() => _checkingHistory = false);
+    }
+  }
+
+  Future<void> _preview(MediaEntry entry) async {
+    if (_previewing || _resolving || _leaving) return;
+    setState(() => _previewing = true);
+    try {
+      await _catalog.preview(entry);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Просмотр не открылся. Выбор сохранён. Проверьте доступ и приложение для фото или видео.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _previewing = false);
+    }
   }
 
   @override
@@ -55,9 +120,15 @@ class _MediaPickerPageState extends State<MediaPickerPage>
   Future<void> _refresh({bool request = false, bool more = false}) async {
     if (more && _busy) return;
     final generation = ++_generation;
+    unawaited(_cancelHistory());
     setState(() {
       _busy = true;
       _error = null;
+      _checkingHistory = false;
+      if (!more) {
+        _verifiedHistory.clear();
+        _historyChecked.clear();
+      }
     });
     try {
       final access = await (request
@@ -84,7 +155,11 @@ class _MediaPickerPageState extends State<MediaPickerPage>
         final previousCount = more ? _items.length : 0;
         _items = [
           ...(more ? _items : <MediaEntry>[]),
-          ...?page?.items.where((e) => known.add(e.uri)),
+          ...?page?.items.where(
+            (e) =>
+                const ['image/jpeg', 'video/mp4'].contains(e.mime) &&
+                known.add(e.uri),
+          ),
         ];
         _nextOffset = (more ? _nextOffset : 0) + (page?.items.length ?? 0);
         _more = (page?.hasMore ?? false) && (page?.items.isNotEmpty ?? false);
@@ -95,6 +170,7 @@ class _MediaPickerPageState extends State<MediaPickerPage>
           _error = 'Список изменился или устройство не поддерживает продолжение. Обновите список или выберите через Android.';
         }
       });
+      unawaited(_checkHistory(generation));
     } catch (_) {
       if (mounted && generation == _generation) {
         setState(
@@ -109,14 +185,6 @@ class _MediaPickerPageState extends State<MediaPickerPage>
 
   void _toggle(MediaEntry entry) {
     if (_resolving || _leaving) return;
-    if (!_selected.containsKey(entry.uri) && _selected.length >= 20) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Можно выбрать до 20 файлов за один раз.'),
-        ),
-      );
-      return;
-    }
     setState(() {
       if (_selected.containsKey(entry.uri)) {
         _selected.remove(entry.uri);
@@ -129,10 +197,15 @@ class _MediaPickerPageState extends State<MediaPickerPage>
   Future<void> _finish(MediaPickerResult? result) async {
     if (_resolving || _leaving) return;
     if (result != null && result.entries.isNotEmpty) {
+      final version = ++_resolveVersion;
       setState(() => _resolving = true);
       try {
-        await _catalog.resolve(result.entries.map((e) => e.uri).toList());
+        await _catalog.resolve(
+          result.entries.map((e) => e.uri).toList(),
+          cancelled: () => !mounted || version != _resolveVersion,
+        );
       } catch (_) {
+        if (!mounted || version != _resolveVersion) return;
         if (mounted) {
           setState(() {
             _resolving = false;
@@ -148,7 +221,7 @@ class _MediaPickerPageState extends State<MediaPickerPage>
         }
         return;
       }
-      if (!mounted) return;
+      if (!mounted || version != _resolveVersion) return;
     }
     setState(() => _leaving = true);
     await WidgetsBinding.instance.endOfFrame;
@@ -156,7 +229,11 @@ class _MediaPickerPageState extends State<MediaPickerPage>
   }
 
   Future<void> _leave({bool system = false}) async {
-    if (_resolving || _leaving) return;
+    if (_resolving) {
+      _cancelResolve();
+      return;
+    }
+    if (_leaving) return;
     if (_selected.isNotEmpty) {
       final discard = await showDialog<bool>(
         context: context,
@@ -184,12 +261,37 @@ class _MediaPickerPageState extends State<MediaPickerPage>
     );
   }
 
+  void _cancelResolve() {
+    _resolveVersion++;
+    setState(() => _resolving = false);
+  }
+
   String _size(int? bytes) => bytes == null
       ? 'Размер неизвестен'
-      : '${(bytes / 1048576).toStringAsFixed(1)} МБ';
+      : bytes >= 1073741824
+      ? '${(bytes / 1073741824).toStringAsFixed(2)} ГиБ'
+      : '${(bytes / 1048576).toStringAsFixed(1)} МиБ';
+
+  String _date(int? seconds) {
+    if (seconds == null || seconds <= 0 || seconds > 253402300799) {
+      return 'Дата неизвестна';
+    }
+    final value = DateTime.fromMillisecondsSinceEpoch(seconds * 1000).toLocal();
+    return '${value.day.toString().padLeft(2, '0')}.${value.month.toString().padLeft(2, '0')}.${value.year}';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final entries = _onlySelected ? _selected.values.toList() : _items;
+    final entries = _onlySelected
+        ? _selected.values.toList()
+        : _items
+              .where(
+                (entry) =>
+                    _showCompressed ||
+                    !_verifiedHistory.containsKey(entry.uri) ||
+                    _selected.containsKey(entry.uri),
+              )
+              .toList();
     final total = _selected.values.fold<int>(0, (n, e) => n + (e.bytes ?? 0));
     final unknown = _selected.values.any((e) => e.bytes == null);
     return PopScope(
@@ -199,8 +301,13 @@ class _MediaPickerPageState extends State<MediaPickerPage>
       },
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Выбрать файлы', maxLines: 2),
+          title: const Text('Файлы', maxLines: 1),
           actions: [
+            IconButton(
+              tooltip: 'Обновить список',
+              icon: const Icon(Icons.refresh),
+              onPressed: _busy ? null : _refresh,
+            ),
             IconButton(
               tooltip: 'О выборе файлов',
               icon: const Icon(Icons.info_outline),
@@ -208,8 +315,9 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                 context: context,
                 builder: (context) => AlertDialog(
                   title: const Text('О выборе файлов'),
+                  scrollable: true,
                   content: const Text(
-                    'Можно выбрать до 20 файлов. Оригиналы останутся на месте. Сжатие: JPEG и видео MP4. Совместимость проверим после выбора.',
+                    'Проверяем файлы по одному; число файлов не ограничено двадцатью. Нужны место для рабочих копий и время на проверку. JPEG — до 25 Мп и 256 МиБ; SDR MP4/H.264/AAC — до 4 ГиБ и 10 минут. Кодеки и содержимое проверим перед запуском. Просмотр открывается в приложении Android без изменения выбора. Скрываем только файлы, чьи байты совпали с успешной историей; проверка больших файлов занимает время.',
                   ),
                   actions: [
                     TextButton(
@@ -235,7 +343,7 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('До 20 файлов. Оригиналы сохранятся.'),
+                            const Text('JPEG и MP4/H.264'),
                             TextButton.icon(
                               onPressed: () => _leave(system: true),
                               icon: const Icon(Icons.photo_library_outlined),
@@ -260,6 +368,21 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                               ),
                             ],
                             if (_access?.any == true) ...[
+                              SwitchListTile.adaptive(
+                                key: const Key('show-compressed'),
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('Показывать уже сжатые'),
+                                value: _showCompressed,
+                                onChanged: (value) =>
+                                    setState(() => _showCompressed = value),
+                              ),
+                              if (_checkingHistory)
+                                const Text('Проверяем совпадения с историей…'),
+                              if (!_showCompressed &&
+                                  _verifiedHistory.isNotEmpty)
+                                Text(
+                                  'Скрыто по подтверждённой истории: ${_verifiedHistory.keys.where((uri) => !_selected.containsKey(uri)).length}',
+                                ),
                               Wrap(
                                 spacing: 8,
                                 runSpacing: 4,
@@ -357,96 +480,32 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                         ),
                       ),
                     ),
-                    SliverList.builder(
-                      itemCount: entries.length,
-                      itemBuilder: (context, index) {
-                        final entry = entries[index];
-                        final history = historyForMedia(entry, widget.history);
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 4,
-                          ),
-                          child: Card(
-                            clipBehavior: Clip.antiAlias,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                    SliverLayoutBuilder(
+                      builder: (context, constraints) {
+                        final large =
+                            MediaQuery.textScalerOf(context).scale(14) > 20;
+                        final columns =
+                            ((constraints.crossAxisExtent - 30) /
+                                    (large ? 300 : 156))
+                                .floor()
+                                .clamp(1, 4);
+                        return SliverList.builder(
+                          itemCount: (entries.length / columns).ceil(),
+                          itemBuilder: (context, row) => Padding(
+                            padding: const EdgeInsets.fromLTRB(15, 0, 15, 12),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                CheckboxListTile(
-                                  value: _selected.containsKey(entry.uri),
-                                  onChanged: _resolving || _leaving
-                                      ? null
-                                      : (_) => _toggle(entry),
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 8,
+                                for (var col = 0; col < columns; col++) ...[
+                                  if (col > 0) const SizedBox(width: 12),
+                                  Expanded(
+                                    child: row * columns + col < entries.length
+                                        ? _mediaCard(
+                                            entries[row * columns + col],
+                                          )
+                                        : const SizedBox.shrink(),
                                   ),
-                                  secondary: ExcludeSemantics(
-                                    child: _Thumbnail(
-                                      key: ValueKey(
-                                        '$_generation:${entry.uri}',
-                                      ),
-                                      pool: _thumbnails,
-                                      catalog: _catalog,
-                                      entry: entry,
-                                    ),
-                                  ),
-                                  title: Text(entry.name),
-                                  subtitle: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        '${entry.mime.startsWith('video/') ? 'Видео' : 'Фото'} · ${_size(entry.bytes)}',
-                                      ),
-                                      if (_unrefreshed.contains(entry.uri))
-                                        const Text(
-                                          'Данные из прошлого выбора. Доступ проверим перед продолжением.',
-                                        ),
-                                      if (history != null) Text(history.label),
-                                    ],
-                                  ),
-                                ),
-                                if (history != null)
-                                  Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(
-                                        left: 12,
-                                        right: 12,
-                                        bottom: 4,
-                                      ),
-                                      child: TextButton.icon(
-                                        style: TextButton.styleFrom(
-                                          minimumSize: const Size(48, 48),
-                                        ),
-                                        icon: const Icon(Icons.info_outline),
-                                        label: Text(
-                                          'Об истории файла',
-                                          semanticsLabel:
-                                              'Об истории файла ${entry.name}',
-                                        ),
-                                        onPressed: () => showDialog<void>(
-                                          context: context,
-                                          builder: (context) => AlertDialog(
-                                            title: Text(history.label),
-                                            content: SingleChildScrollView(
-                                              child: Text(
-                                                '${entry.name}\n\n${history.detail}\n\nСвязь по истории, содержимое не сверено.',
-                                              ),
-                                            ),
-                                            actions: [
-                                              TextButton(
-                                                onPressed: () =>
-                                                    Navigator.pop(context),
-                                                child: const Text('Понятно'),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
+                                ],
                               ],
                             ),
                           ),
@@ -487,8 +546,13 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                       runSpacing: 8,
                       children: [
                         Text(
-                          'Выбрано: ${_selected.length}/20 · ${_size(total)}${unknown ? ' + неизвестный размер' : ''}',
+                          'Выбрано: ${_selected.length} · ${_size(total)}${unknown ? ' + неизвестный размер' : ''}',
                         ),
+                        if (_resolving)
+                          TextButton(
+                            onPressed: _cancelResolve,
+                            child: const Text('Отменить проверку доступа'),
+                          ),
                         FilledButton(
                           onPressed: _selected.isEmpty || _resolving || _leaving
                               ? null
@@ -507,6 +571,163 @@ class _MediaPickerPageState extends State<MediaPickerPage>
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _mediaCard(MediaEntry entry) {
+    final chosen = _selected.containsKey(entry.uri);
+    final unavailable = (entry.bytes ?? 0) > maxMediaBytes
+        ? 'Больше 4 ГиБ'
+        : entry.mime == 'image/jpeg' && (entry.bytes ?? 0) > mediaOutputReserve
+        ? 'JPEG больше 256 МиБ'
+        : (entry.durationMs ?? 0) > 600000
+        ? 'Длиннее 10 минут'
+        : null;
+    final history =
+        _verifiedHistory[entry.uri] ?? historyForMedia(entry, widget.history);
+    final verified = _verifiedHistory.containsKey(entry.uri);
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      color: chosen
+          ? Theme.of(context).colorScheme.surfaceContainerHighest
+          : null,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: chosen
+              ? Theme.of(context).colorScheme.primary
+              : Theme.of(context).colorScheme.outlineVariant,
+          width: chosen ? 2 : 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            excludeFromSemantics: true,
+            canRequestFocus: false,
+            onTap: _resolving || _leaving || (unavailable != null && !chosen)
+                ? null
+                : () => _toggle(entry),
+            onLongPress: _resolving || _leaving ? null : () => _preview(entry),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AspectRatio(
+                  aspectRatio: 1,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ExcludeSemantics(
+                        child: _Thumbnail(
+                          key: ValueKey('$_generation:${entry.uri}'),
+                          pool: _thumbnails,
+                          catalog: _catalog,
+                          entry: entry,
+                        ),
+                      ),
+                      Positioned(
+                        top: 4,
+                        right: 4,
+                        child: Material(
+                          color: Theme.of(context).colorScheme.surface,
+                          borderRadius: BorderRadius.circular(8),
+                          child: Checkbox(
+                            value: chosen,
+                            semanticLabel: 'Выбрать ${entry.name}',
+                            onChanged:
+                                _resolving ||
+                                    _leaving ||
+                                    (unavailable != null && !chosen)
+                                ? null
+                                : (_) => _toggle(entry),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _size(entry.bytes),
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      Text(
+                        entry.mime == 'video/mp4'
+                            ? 'Видео · MP4'
+                            : 'Фото · JPEG',
+                      ),
+                      Text(
+                        _date(entry.modified),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        entry.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (_unrefreshed.contains(entry.uri))
+                        const Text(
+                          'Данные из прошлого выбора. Доступ проверим перед продолжением.',
+                        ),
+                      if (verified)
+                        Text(
+                          history!.label == 'Записан как результат'
+                              ? 'Ранее созданная копия'
+                              : 'Исходник уже сжимали',
+                        ),
+                      if (unavailable != null) Text(unavailable),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _previewing || _resolving || _leaving
+                  ? null
+                  : () => _preview(entry),
+              icon: const Icon(Icons.open_in_new),
+              label: Text('Просмотр', semanticsLabel: 'Просмотр ${entry.name}'),
+            ),
+          ),
+          if (history != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.history),
+                label: Text(
+                  'Об истории файла',
+                  semanticsLabel: 'Об истории файла ${entry.name}',
+                ),
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    scrollable: true,
+                    title: Text(history.label),
+                    content: Text(
+                      '${entry.name}\n\n${verified ? 'Содержимое совпало с успешной историей SHA-256. Прежняя копия сейчас не проверялась.' : history.detail}',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Понятно'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -537,32 +758,30 @@ class _ThumbnailState extends State<_Thumbnail> {
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 56,
-    height: 56,
-    child: ClipRRect(
-      borderRadius: BorderRadius.circular(8),
-      child: FutureBuilder<Uint8List?>(
-        future: _request.result.future,
-        builder: (context, snapshot) {
-          final fallback = ColoredBox(
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-            child: Icon(
-              widget.entry.mime.startsWith('video/')
-                  ? Icons.movie_outlined
-                  : Icons.image_outlined,
-            ),
-          );
-          return snapshot.data == null
-              ? fallback
-              : Image.memory(
-                  snapshot.data!,
-                  fit: BoxFit.cover,
-                  cacheWidth: 112,
-                  errorBuilder: (_, _, _) => fallback,
-                );
-        },
-      ),
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(8),
+    child: FutureBuilder<Uint8List?>(
+      future: _request.result.future,
+      builder: (context, snapshot) {
+        final fallback = ColoredBox(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          child: Icon(
+            widget.entry.mime.startsWith('video/')
+                ? Icons.movie_outlined
+                : Icons.image_outlined,
+          ),
+        );
+        return snapshot.data == null
+            ? fallback
+            : Image.memory(
+                snapshot.data!,
+                fit: BoxFit.cover,
+                cacheWidth: 384,
+                frameBuilder: (context, child, frame, synchronous) =>
+                    frame == null ? fallback : child,
+                errorBuilder: (_, _, _) => fallback,
+              );
+      },
     ),
   );
 }

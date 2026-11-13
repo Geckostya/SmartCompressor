@@ -9,6 +9,28 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_compressor/media_catalog.dart';
 import 'package:smart_compressor/media_picker_page.dart';
 
+Future<void> tapVisible(WidgetTester tester, Finder target) async {
+  if (target.evaluate().isEmpty) {
+    tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position
+        .jumpTo(0);
+    await tester.pumpAndSettle();
+  }
+  if (target.evaluate().isEmpty) {
+    await tester.scrollUntilVisible(
+      target,
+      150,
+      scrollable: find.byType(Scrollable).first,
+      maxScrolls: 100,
+    );
+  }
+  await Scrollable.ensureVisible(tester.element(target), alignment: .5);
+  await tester.pumpAndSettle();
+  expect(target.hitTestable(), findsOneWidget);
+  await tester.tap(target);
+}
+
 class FakeCatalog extends MediaCatalog {
   CatalogAccess granted = const CatalogAccess(images: 'full', videos: 'full');
   int requests = 0;
@@ -16,7 +38,10 @@ class FakeCatalog extends MediaCatalog {
   bool failResolve = false;
   bool changed = false;
   @override
-  Future<List<Map<String, Object?>>> resolve(List<String> uris) async {
+  Future<List<Map<String, Object?>>> resolve(
+    List<String> uris, {
+    bool Function()? cancelled,
+  }) async {
     if (failResolve) throw StateError("gone");
     return uris.map((uri) => <String, Object?>{"uri": uri}).toList();
   }
@@ -109,7 +134,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(catalog.requests, 0);
       expect(find.text('Выбрать через Android'), findsOneWidget);
-      await tester.tap(find.text('Открыть галерею'));
+      await tapVisible(tester, find.text('Открыть галерею'));
       await tester.pumpAndSettle();
       expect(catalog.requests, 1);
     },
@@ -121,19 +146,19 @@ void main() {
       MaterialApp(home: MediaPickerPage(catalog: FakeCatalog())),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Фото 0.jpg'));
+    await tapVisible(tester, find.text('Фото 0.jpg'));
     await tester.pumpAndSettle();
     expect(find.textContaining('+ неизвестный размер'), findsOneWidget);
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Видео'));
+    await tapVisible(tester, find.widgetWithText(ChoiceChip, 'Видео'));
     await tester.pumpAndSettle();
     expect(find.text('Фото 0.jpg'), findsNothing);
-    await tester.tap(find.text('Выбранные (1)'));
+    await tapVisible(tester, find.text('Выбранные (1)'));
     await tester.pumpAndSettle();
     expect(find.text('Фото 0.jpg'), findsOneWidget);
-    await tester.tap(find.byType(BackButton));
+    await tapVisible(tester, find.byType(BackButton));
     await tester.pumpAndSettle();
     expect(find.text('Сбросить выбор?'), findsOneWidget);
-    await tester.tap(find.text('Остаться'));
+    await tapVisible(tester, find.text('Остаться'));
     await tester.pumpAndSettle();
     expect(find.text('Выбранные (1)'), findsOneWidget);
   });
@@ -145,7 +170,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Повторить'), findsOneWidget);
     catalog.fail = false;
-    await tester.tap(find.text('Повторить'));
+    await tapVisible(tester, find.text('Повторить'));
     await tester.pumpAndSettle();
     expect(find.text('Фото 0.jpg'), findsOneWidget);
   });
@@ -187,52 +212,47 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Open'));
+    await tapVisible(tester, find.text('Open'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Фото 0.jpg'));
+    await tapVisible(tester, find.text('Фото 0.jpg'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Продолжить'));
+    await tapVisible(tester, find.text('Продолжить'));
     await tester.pumpAndSettle();
     expect(result?.entries.single.uri, 'content://test/0');
   });
-  testWidgets(
-    'selection limit is enforced and lifecycle refresh retains choices',
-    (tester) async {
-      final catalog = FakeCatalog();
-      await tester.pumpWidget(
-        MaterialApp(home: MediaPickerPage(catalog: catalog)),
-      );
-      await tester.pumpAndSettle();
-      for (var i = 0; i < 21; i++) {
-        final target = find.text('Фото $i.jpg');
-        await tester.scrollUntilVisible(
-          target,
-          150,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await tester.tap(target);
-        await tester.pumpAndSettle();
-      }
-      expect(find.textContaining('Выбрано: 20/20'), findsOneWidget);
-      expect(
-        find.text('Можно выбрать до 20 файлов за один раз.'),
-        findsOneWidget,
-      );
-      catalog.granted = const CatalogAccess(images: 'denied', videos: 'denied');
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Выбрано: 20/20'), findsOneWidget);
+  testWidgets('more than twenty choices survive lifecycle refresh', (
+    tester,
+  ) async {
+    final catalog = FakeCatalog();
+    await tester.pumpWidget(
+      MaterialApp(home: MediaPickerPage(catalog: catalog)),
+    );
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 21; i++) {
+      final target = find.text('Фото $i.jpg');
       await tester.scrollUntilVisible(
-        find.text('Выбранные (20)'),
-        -300,
+        target,
+        150,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.text('Выбранные (20)'));
+      await tapVisible(tester, target);
       await tester.pumpAndSettle();
-      expect(find.text('Фото 0.jpg'), findsOneWidget);
-    },
-  );
+    }
+    expect(find.textContaining('Выбрано: 21 ·'), findsOneWidget);
+    catalog.granted = const CatalogAccess(images: 'denied', videos: 'denied');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Выбрано: 21 ·'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Выбранные (21)'),
+      -300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tapVisible(tester, find.text('Выбранные (21)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Фото 0.jpg'), findsOneWidget);
+  });
   testWidgets('unavailable source keeps selection for correction', (
     tester,
   ) async {
@@ -241,9 +261,9 @@ void main() {
       MaterialApp(home: MediaPickerPage(catalog: catalog)),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Фото 0.jpg'));
+    await tapVisible(tester, find.text('Фото 0.jpg'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Продолжить'));
+    await tapVisible(tester, find.text('Продолжить'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Не все файлы доступны.'), findsOneWidget);
     expect(find.text('Выбранные (1)'), findsOneWidget);
@@ -263,7 +283,7 @@ void main() {
       150,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Показать ещё'));
+    await tapVisible(tester, find.text('Показать ещё'));
     await tester.pumpAndSettle();
     expect(catalog.offsets, [0, 1]);
     expect(find.text('Показать ещё'), findsNothing);
@@ -280,17 +300,17 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Выбранные (0)'), findsNothing);
-      await tester.tap(find.text('Фото 0.jpg'));
+      await tapVisible(tester, find.text('Фото 0.jpg'));
       await tester.pumpAndSettle();
       catalog.changed = true;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(find.text('Обновлено 0.jpg'), findsOneWidget);
-      expect(find.textContaining('Выбрано: 1/20 · 10.0 МБ'), findsOneWidget);
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Видео'));
+      expect(find.textContaining('Выбрано: 1 · 10.0 МиБ'), findsOneWidget);
+      await tapVisible(tester, find.widgetWithText(ChoiceChip, 'Видео'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Выбранные (1)'));
+      await tapVisible(tester, find.text('Выбранные (1)'));
       await tester.pumpAndSettle();
       expect(find.text('Обновлено 0.jpg'), findsOneWidget);
       expect(
@@ -320,7 +340,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        final tile = find.byType(CheckboxListTile);
+        final tile = find.byType(Checkbox).first;
         final node = tester.getSemantics(tile);
         expect(
           node.getSemanticsData().flagsCollection.isChecked,
@@ -340,17 +360,17 @@ void main() {
           find.text('Наличие прежней копии сейчас не проверено.'),
           findsNothing,
         );
-        await tester.tap(find.text('Об истории файла'));
+        await tapVisible(tester, find.text('Об истории файла'));
         await tester.pumpAndSettle();
         expect(find.byType(AlertDialog), findsOneWidget);
         expect(
           find.textContaining('Наличие прежней копии сейчас не проверено.'),
           findsOneWidget,
         );
-        await tester.tap(find.text('Понятно'));
+        await tapVisible(tester, find.text('Понятно'));
         await tester.pumpAndSettle();
-        expect(find.textContaining('Выбрано: 0/20'), findsOneWidget);
-        await tester.tap(find.text('Repeat.jpg'));
+        expect(find.textContaining('Выбрано: 0 ·'), findsOneWidget);
+        await tapVisible(tester, find.text('Repeat.jpg'));
         await tester.pumpAndSettle();
         expect(
           tester
@@ -407,22 +427,22 @@ void main() {
 
       final dropdown = find.byType(DropdownButtonFormField<MediaSort>);
       await reveal(dropdown);
-      await tester.tap(dropdown);
+      await tapVisible(tester, dropdown);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      await tester.tap(find.text('Сначала новые').last);
+      await tapVisible(tester, find.text('Сначала новые').last);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       await reveal(find.byType(Checkbox));
-      await tester.tap(find.byType(Checkbox));
+      await tapVisible(tester, find.byType(Checkbox));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.textContaining('Выбрано: 1/20 · 12.0 МБ'), findsOneWidget);
+      expect(find.textContaining('Выбрано: 1 · 12.0 МиБ'), findsOneWidget);
       await reveal(find.text('Об истории файла'));
-      await tester.tap(find.text('Об истории файла'));
+      await tapVisible(tester, find.text('Об истории файла'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      await tester.tap(find.text('Понятно'));
+      await tapVisible(tester, find.text('Понятно'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     },

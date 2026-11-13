@@ -9,8 +9,8 @@ typedef ThumbnailKey = ({String id, String digest});
 
 ImageProvider selectionThumbnailImage(Uint8List bytes) => ResizeImage(
   MemoryImage(bytes),
-  width: 192,
-  height: 192,
+  width: 384,
+  height: 384,
   policy: ResizeImagePolicy.fit,
 );
 

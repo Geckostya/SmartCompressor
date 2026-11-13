@@ -13,8 +13,16 @@ import 'device_identity_dialogs.dart';
 import 'companion_storage.dart';
 import 'companion_recovery_hint.dart';
 import 'companion_storage_page.dart';
+import 'selection_thumbnails.dart';
+import 'selection_thumbnail_view.dart';
 
 String _size(int bytes) => '${(bytes / (1024 * 1024)).toStringAsFixed(2)} МиБ';
+
+String _modified(int seconds) {
+  if (seconds <= 0 || seconds > 253402300799) return 'Дата неизвестна';
+  final date = DateTime.fromMillisecondsSinceEpoch(seconds * 1000).toLocal();
+  return '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.${date.year}';
+}
 
 class CompanionEntry extends StatefulWidget {
   const CompanionEntry({super.key, this.storage});
@@ -29,6 +37,9 @@ class _CompanionEntryState extends State<CompanionEntry> {
   late final AppLifecycleListener _lifecycle;
   late final CompanionStorage _storage;
   CompanionServer? get _server => _storage.server;
+  late final _thumbnails = SelectionThumbnails(
+    load: (id, digest) async => _server?.jobThumbnail(id, digest),
+  );
   bool? _powerApplied;
   bool _powerUpdating = false;
   Map<String, String>? _addresses;
@@ -37,6 +48,32 @@ class _CompanionEntryState extends State<CompanionEntry> {
   bool _busy = false;
   bool _exitPending = false;
   int _section = 0;
+
+  Future<void> _previewJob(Json job) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final file = await _server?.jobPreviewFile(
+        job['id'] as String,
+        job['sha256'] as String,
+      );
+      if (file == null) throw StateError('Файл уже недоступен или изменился.');
+      await const MethodChannel('smartcompressor/companion')
+          .invokeMethod<void>('previewMedia', file.absolute.path);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Не удалось открыть файл. Проверьте его наличие и приложение просмотра JPEG/MP4.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   void initState() {
@@ -54,6 +91,7 @@ class _CompanionEntryState extends State<CompanionEntry> {
 
   @override
   void dispose() {
+    _thumbnails.dispose();
     _window.setMethodCallHandler(null);
     _lifecycle.dispose();
     _storage.removeListener(_storageChanged);
@@ -646,14 +684,43 @@ class _CompanionEntryState extends State<CompanionEntry> {
                       ),
                       const SizedBox(height: 12),
                       if (jobs.isEmpty) const Text('Пока нет заданий'),
-                      for (final job in jobs)
-                        _JobRow(
-                          job,
-                          onCancel: _busy ? null : () => _cancelJob(job),
-                          onClear: _busy || job['returning'] == true
-                              ? null
-                              : () => _clearResult(job),
-                        ),
+                      LayoutBuilder(
+                        builder: (context, bounds) {
+                          final columns =
+                              bounds.maxWidth >= 900 &&
+                                  MediaQuery.textScalerOf(context).scale(14) <=
+                                      20
+                              ? 3
+                              : bounds.maxWidth >= 650
+                              ? 2
+                              : 1;
+                          final width =
+                              (bounds.maxWidth - 12 * (columns - 1)) / columns;
+                          return Wrap(
+                            spacing: 12,
+                            runSpacing: 12,
+                            children: [
+                              for (final job in jobs)
+                                SizedBox(
+                                  width: width,
+                                  child: _JobRow(
+                                    job,
+                                    thumbnails: _thumbnails,
+                                    onPreview: _busy
+                                        ? null
+                                        : () => _previewJob(job),
+                                    onCancel: _busy
+                                        ? null
+                                        : () => _cancelJob(job),
+                                    onClear: _busy || job['returning'] == true
+                                        ? null
+                                        : () => _clearResult(job),
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
                     ],
                   ],
                 ),
@@ -692,10 +759,18 @@ Future<bool?> confirmCompanionExit(BuildContext context) => showDialog<bool>(
 );
 
 class _JobRow extends StatelessWidget {
-  const _JobRow(this.job, {this.onClear, this.onCancel});
+  const _JobRow(
+    this.job, {
+    this.onClear,
+    this.onCancel,
+    this.onPreview,
+    this.thumbnails,
+  });
   final Json job;
   final VoidCallback? onClear;
   final VoidCallback? onCancel;
+  final VoidCallback? onPreview;
+  final SelectionThumbnails? thumbnails;
 
   @override
   Widget build(BuildContext context) {
@@ -731,20 +806,69 @@ class _JobRow extends StatelessWidget {
     final input = _size(job['bytes'] as int);
     final cancellable = CompanionServer.canCancelJob(job);
     return Card(
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ListTile(
-            leading: Icon(video ? Icons.movie_outlined : Icons.image_outlined),
-            title: Text(
-              '${video ? 'Видео' : 'Фото'} · ${(job['id'] as String).substring(0, 8)}',
+          if (thumbnails != null &&
+              job['sha256'] is String &&
+              !const ['awaiting_input', 'receiving'].contains(job['state']))
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: GestureDetector(
+                onLongPress: onPreview,
+                child: SelectionThumbnailView(
+                  large: true,
+                  original: false,
+                  store: thumbnails!,
+                  id: job['id'] as String,
+                  digest: job['sha256'] as String,
+                  mime: job['mime'] as String?,
+                  name: job['displayName'] is String
+                      ? job['displayName'] as String
+                      : 'Файл ${(job['id'] as String).substring(0, 8)}',
+                ),
+              ),
             ),
-            subtitle: Text(state),
-            trailing: Text(
-              result == null ? input : '$input\n${_size(result)}',
-              textAlign: TextAlign.end,
+          ListTile(
+            title: Text(
+              input,
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(video ? 'Видео · MP4' : 'Фото · JPEG'),
+                Text(
+                  job['sourceModified'] is int
+                      ? _modified(job['sourceModified'] as int)
+                      : 'Дата неизвестна',
+                ),
+                Text(
+                  job['displayName'] is String &&
+                          (job['displayName'] as String).isNotEmpty
+                      ? job['displayName'] as String
+                      : 'Файл ${(job['id'] as String).substring(0, 8)}',
+                ),
+                const SizedBox(height: 8),
+                Text(state),
+                if (result != null) Text('Копия: ${_size(result)}'),
+              ],
             ),
           ),
+          if (!const ['awaiting_input', 'receiving'].contains(job['state']))
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: TextButton.icon(
+                onPressed: onPreview,
+                icon: const Icon(Icons.open_in_new),
+                label: const Text('Просмотр файла'),
+              ),
+            ),
           if (companionRecoveryHint(
                 job['state'] as String?,
                 job['error'] as String?,

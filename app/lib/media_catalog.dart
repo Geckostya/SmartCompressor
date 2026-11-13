@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import 'local_jobs.dart';
+import 'catalog_selection.dart';
 
 enum MediaKind { all, image, video }
 
@@ -75,18 +76,34 @@ class CatalogAccess {
 
 /// This is a historical URI association, never proof of current file contents.
 class CatalogHistory {
-  const CatalogHistory({required this.label, required this.detail});
+  const CatalogHistory({
+    required this.label,
+    required this.detail,
+    this.digest,
+  });
   final String label;
   final String detail;
+  final String? digest;
 }
 
 Map<String, CatalogHistory> catalogHistory(Iterable<LocalItem> visibleItems) {
   final result = <String, CatalogHistory>{};
   for (final item in visibleItems) {
     if (item.attempt == null) continue;
+    final successfulCompression =
+        item.phase == LocalPhase.saved &&
+        item.savedUri != null &&
+        item.sourceBytes != null &&
+        item.outputBytes != null &&
+        item.outputBytes! > 0 &&
+        item.outputBytes! < item.sourceBytes! &&
+        RegExp(r'^[a-f0-9]{64}$').hasMatch(item.sourceSha256 ?? '') &&
+        RegExp(r'^[a-f0-9]{64}$')
+            .hasMatch(item.data['resultSha256'] as String? ?? '');
     final source = item.data['uri'];
     if (source is String && item.phase == LocalPhase.saved) {
-      result[source] = const CatalogHistory(
+      result[source] = CatalogHistory(
+        digest: successfulCompression ? item.sourceSha256 : null,
         label: 'Есть запись о сжатии',
         detail:
             'По этому адресу раньше сжимали файл. Содержимое могло '
@@ -95,7 +112,10 @@ Map<String, CatalogHistory> catalogHistory(Iterable<LocalItem> visibleItems) {
     }
     final output = item.savedUri;
     if (output != null && item.phase == LocalPhase.saved) {
-      result[output] = const CatalogHistory(
+      result[output] = CatalogHistory(
+        digest: successfulCompression
+            ? item.data['resultSha256'] as String?
+            : null,
         label: 'Записан как результат',
         detail:
             'Этот адрес сохранён в истории как результат SmartCompressor. '
@@ -178,25 +198,28 @@ class MediaCatalog {
   Future<Uint8List?> thumbnail(String uri) =>
       _channel.invokeMethod<Uint8List>('catalogThumbnail', {'uri': uri});
 
-  Future<List<Map<String, Object?>>> resolve(List<String> uris) async {
-    if (uris.isEmpty ||
-        uris.length > 20 ||
-        uris.toSet().length != uris.length) {
-      throw const FormatException('Choose between 1 and 20 different files');
+  Future<void> preview(MediaEntry entry) =>
+      _channel.invokeMethod<void>('catalogPreview', {'uri': entry.uri});
+
+  Future<bool> matchesHistory(MediaEntry entry, CatalogHistory history) async {
+    final digest = history.digest;
+    if (digest == null || !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest)) {
+      return false;
     }
-    final rows = await _channel.invokeListMethod<Object?>('catalogResolve', {
-      'uris': uris,
-    });
-    if (rows == null || rows.length != uris.length) {
-      throw const FormatException('Some selected files are unavailable');
-    }
-    final result = rows
-        .map((row) => (row as Map).cast<String, Object?>())
-        .toList();
-    if (result.map((row) => row['uri']).toSet().length != uris.length ||
-        result.any((row) => !uris.contains(row['uri']))) {
-      throw const FormatException('Selection changed');
-    }
-    return result;
+    return await _channel.invokeMethod<bool>('catalogHistoryMatch', {
+          'uri': entry.uri,
+          'sha256': digest,
+        }) ==
+        true;
+  }
+
+  Future<void> cancelHistoryChecks() =>
+      _channel.invokeMethod<void>('cancelCatalogChecks');
+
+  Future<List<Map<String, Object?>>> resolve(
+    List<String> uris, {
+    bool Function()? cancelled,
+  }) async {
+    return resolveCatalogSelection(_channel, uris, cancelled: cancelled);
   }
 }

@@ -13,6 +13,8 @@ class SelectionThumbnailView extends StatefulWidget {
     required this.mime,
     required this.digest,
     this.regenerate,
+    this.large = false,
+    this.original = true,
   });
   final SelectionThumbnails store;
   final String id;
@@ -20,6 +22,8 @@ class SelectionThumbnailView extends StatefulWidget {
   final String? mime;
   final String? digest;
   final Future<Uint8List?> Function()? regenerate;
+  final bool large;
+  final bool original;
 
   @override
   State<SelectionThumbnailView> createState() => _SelectionThumbnailViewState();
@@ -84,8 +88,9 @@ class _SelectionThumbnailViewState extends State<SelectionThumbnailView> {
         );
 
   @override
-  Widget build(BuildContext context) => SizedBox.square(
-    dimension: 64,
+  Widget build(BuildContext context) => SizedBox(
+    width: widget.large ? double.infinity : 64,
+    height: widget.large ? 192 : 64,
     child: ClipRRect(
       borderRadius: BorderRadius.circular(8),
       child: ColoredBox(
@@ -115,9 +120,21 @@ class _SelectionThumbnailViewState extends State<SelectionThumbnailView> {
                     fit: StackFit.expand,
                     children: [
                       Image(
-                        semanticLabel: 'Миниатюра исходника ${widget.name}',
+                        semanticLabel:
+                            'Миниатюра ${widget.original ? 'исходника' : 'файла'} ${widget.name}',
                         image: selectionThumbnailImage(bytes),
                         fit: BoxFit.cover,
+                        frameBuilder: (context, child, frame, synchronous) =>
+                            frame == null
+                            ? const Center(
+                                child: SizedBox.square(
+                                  dimension: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              )
+                            : child,
                         errorBuilder: (context, error, stack) => _missing(),
                       ),
                       if (widget.mime == 'video/mp4')

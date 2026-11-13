@@ -12,6 +12,7 @@ import 'gallery_destination.dart';
 import 'media_facts.dart';
 import 'selection_thumbnails.dart';
 import 'sha256.dart';
+import 'catalog_selection.dart';
 import 'storage_failure.dart';
 
 enum LocalPhase {
@@ -740,36 +741,21 @@ class LocalJobs extends ChangeNotifier {
   /// durable, content-validating staging path as Android's system picker.
   Future<void> selectCatalog(List<String> uris) => _perform(() async {
     _requireJournal();
-    if (uris.isEmpty ||
-        uris.length > 20 ||
-        uris.toSet().length != uris.length) {
-      throw const FormatException('Выберите от 1 до 20 разных файлов');
-    }
-    final selected = await _channel.invokeListMethod<Object?>(
-      'catalogResolve',
-      {'uris': uris},
+    final selected = await resolveCatalogSelection(
+      _channel,
+      uris,
+      cancelled: () => _shouldStop,
     );
-    if (selected == null ||
-        selected.length != uris.length ||
-        selected.any((row) => row is! Map || !uris.contains(row['uri'])) ||
-        selected.map((row) => (row! as Map)['uri']).toSet().length !=
-            uris.length) {
-      throw const FormatException(
-        'Выбранные файлы изменились. Откройте выбор снова.',
-      );
-    }
     await _addSelected(selected);
   });
 
   Future<void> _addSelected(List<Object?> selected) async {
-    final pending = selected.take(20).map(_selectedItem).toList();
+    if (_shouldStop) return;
+    final pending = selected.map(_selectedItem).toList();
     await _recordAll(pending);
     for (final item in pending) {
       if (_shouldStop) break;
       await _work(item, () => _stage(item));
-    }
-    if (selected.length > 20) {
-      error = 'За один выбор можно добавить до 20 файлов';
     }
   }
 
@@ -782,6 +768,7 @@ class LocalJobs extends ChangeNotifier {
       'name': source['name'],
       'mime': source['mime'],
       'sourceBytes': source['bytes'],
+      'modified': source['modified'],
     });
   }
 
@@ -1484,6 +1471,19 @@ class LocalJobs extends ChangeNotifier {
       final manifest = {
         'item': job.id,
         'attempt': attempt,
+        'displayName': String.fromCharCodes(
+          job.name
+              .replaceAll(
+                RegExp(r'[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]'),
+                '',
+              )
+              .runes
+              .take(255),
+        ),
+        if (job.data['modified'] is int &&
+            (job.data['modified'] as int) >= 0 &&
+            (job.data['modified'] as int) <= 253402300799)
+          'sourceModified': job.data['modified'],
         'bytes': job.sourceBytes,
         'sha256': job.data['sourceSha256'],
         'mime': job.mime,
@@ -1782,7 +1782,7 @@ class LocalJobs extends ChangeNotifier {
       'Переданный файл не совпал с исходником.',
     CompanionError(code: 'no_space') =>
       'На компьютере мало места. Освободите место и запустите сверку.',
-    CompanionError(code: 'companion_quota') => 'Достигнут лимит спутника. Очистите ненужные копии и завершённую историю на ПК, затем повторите попытку.',
+    CompanionError(code: 'companion_quota') => 'Не хватает квоты спутника для исходника и копии. Увеличьте квоту в «Хранилище» на ПК или очистите ненужные копии, затем повторите.',
     CompanionError(code: 'storage_error') =>
       'Хранилище на компьютере недоступно. Проверьте диск и запустите сверку.',
     CompanionError(code: 'result_missing') =>

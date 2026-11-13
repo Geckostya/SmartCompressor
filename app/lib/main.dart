@@ -196,6 +196,8 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
             'Компьютеры',
             'Настройки',
           ][_section],
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
         leading: _section == 0
             ? null
@@ -425,10 +427,34 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                               'Для сжатия на ПК отключите сохранение даты и геометки.',
                             ),
                         ],
-                        for (final item in items) ...[
-                          const SizedBox(height: 12),
-                          _item(context, item),
-                        ],
+                        const SizedBox(height: 12),
+                        LayoutBuilder(
+                          builder: (context, bounds) {
+                            final columns =
+                                bounds.maxWidth >= 900 &&
+                                    MediaQuery.textScalerOf(context)
+                                            .scale(14) <=
+                                        20
+                                ? 3
+                                : bounds.maxWidth >= 650
+                                ? 2
+                                : 1;
+                            final width =
+                                (bounds.maxWidth - 12 * (columns - 1)) /
+                                columns;
+                            return Wrap(
+                              spacing: 12,
+                              runSpacing: 12,
+                              children: [
+                                for (final item in items)
+                                  SizedBox(
+                                    width: width,
+                                    child: _item(context, item),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
                       ],
                     ),
                   ),
@@ -655,45 +681,74 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
     return Card(
       key: ValueKey(item.id),
       margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SelectionThumbnailView(
-                  store: jobs.thumbnails,
-                  id: item.id,
-                  name: item.name,
-                  mime: item.mime,
-                  digest: item.sourceSha256,
-                  regenerate:
-                      !jobs.busy &&
-                          !item.canRelease &&
-                          item.sourceSha256 != null
-                      ? () => jobs.refreshSelectionThumbnail(item)
-                      : null,
+                GestureDetector(
+                  onLongPress: jobs.busy || item.originalState == 'trashed'
+                      ? null
+                      : () => jobs.open(item, original: true),
+                  child: SelectionThumbnailView(
+                    large: true,
+                    store: jobs.thumbnails,
+                    id: item.id,
+                    name: item.name,
+                    mime: item.mime,
+                    digest: item.sourceSha256,
+                    regenerate:
+                        !jobs.busy &&
+                            !item.canRelease &&
+                            item.sourceSha256 != null
+                        ? () => jobs.refreshSelectionThumbnail(item)
+                        : null,
+                  ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Semantics(
-                    container: true,
-                    liveRegion: true,
-                    excludeSemantics: true,
-                    label: '${item.name}. $status',
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          item.name,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 6),
-                        Text(status, key: ValueKey('status-${item.id}')),
-                      ],
-                    ),
+                const SizedBox(height: 12),
+                if (item.sourceBytes case final bytes?)
+                  Text(
+                    showResult && item.outputBytes != null
+                        ? '${_bytes(bytes)} → ${_bytes(item.outputBytes!)}'
+                        : _bytes(bytes),
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                Text(
+                  item.mime == 'video/mp4'
+                      ? 'Видео · MP4'
+                      : item.mime == 'image/jpeg'
+                      ? 'Фото · JPEG'
+                      : 'Тип ещё не проверен',
+                ),
+                Text(
+                  item.data['modified'] is int
+                      ? _mediaDate(item.data['modified'] as int)
+                      : 'Дата неизвестна',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 8),
+                Semantics(
+                  container: true,
+                  liveRegion: true,
+                  excludeSemantics: true,
+                  label: '${item.name}. $status',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.name,
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(status, key: ValueKey('status-${item.id}')),
+                    ],
                   ),
                 ),
               ],
@@ -709,20 +764,7 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                 ),
             if (item.phase == LocalPhase.waiting && item.remoteReady)
               const Text('Последний ответ ПК: копия готова'),
-            if (item.sourceBytes case final sourceBytes?)
-              Text(
-                [
-                  if (showResult)
-                    'Исходник ${_bytes(sourceBytes)}'
-                  else
-                    _bytes(sourceBytes),
-                  if (item.outputBytes != null &&
-                      item.phase != LocalPhase.cancelled &&
-                      item.phase != LocalPhase.cancelPending)
-                    'копия ${_bytes(item.outputBytes!)}',
-                  if (item.width != null) '${item.width}×${item.height}',
-                ].join(' · '),
-              ),
+            if (item.width != null) Text('${item.width}×${item.height}'),
             if (showResult)
               if (_sizeDifference(item) case final change?) Text(change),
             if (showResult && item.mime == 'video/mp4')
@@ -752,6 +794,16 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
             Wrap(
               spacing: 8,
               children: [
+                if (!showResult &&
+                    item.mime != null &&
+                    item.originalState != 'trashed')
+                  TextButton.icon(
+                    onPressed: jobs.busy
+                        ? null
+                        : () => jobs.open(item, original: true),
+                    icon: const Icon(Icons.open_in_new),
+                    label: const Text('Просмотр'),
+                  ),
                 if (item.canExclude)
                   TextButton(
                     onPressed: jobs.busy ? null : () => jobs.exclude(item),
@@ -850,6 +902,12 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
         ),
       ),
     );
+  }
+
+  String _mediaDate(int seconds) {
+    if (seconds <= 0 || seconds > 253402300799) return 'Дата неизвестна';
+    final date = DateTime.fromMillisecondsSinceEpoch(seconds * 1000).toLocal();
+    return '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.${date.year}';
   }
 
   Future<void> _changePublicationDestination(LocalItem item) async {
@@ -977,16 +1035,12 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
     final difference = output - input;
     if (difference == 0) return 'Размер не изменился';
     final delta = difference.abs();
-    final bytes = delta.toString().replaceAllMapped(
-      RegExp(r'(\d)(?=(\d{3})+$)'),
-      (match) => '${match[1]}\u202f',
-    );
     final percent = delta * 100 / input;
     final percentLabel = percent < 0.05
         ? '< 0,1'
         : percent.toStringAsFixed(1).replaceAll('.', ',');
     final direction = difference > 0 ? 'Больше' : 'Меньше';
-    return '$direction на $bytes байт ($percentLabel %)';
+    return '$direction на ${_bytes(delta)} ($percentLabel %)';
   }
 
   String? _originalStatus(LocalItem item) => switch (item.originalState) {

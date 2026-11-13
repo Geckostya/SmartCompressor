@@ -75,7 +75,23 @@ class MainActivity : FlutterActivity() {
                 "storageRoot" -> reply.success(local.root.path)
                 "catalogAccess" -> reply.success(catalog.access())
                 "requestCatalogAccess" -> requestCatalogAccess(reply)
-                "catalogPage", "catalogThumbnail", "catalogResolve" -> catalogCall(local, call, reply)
+                "catalogPage", "catalogThumbnail", "catalogResolve", "catalogHistoryMatch" -> catalogCall(local, call, reply)
+                "cancelCatalogChecks" -> { catalog.cancelChecks(); reply.success(null) }
+                "catalogPreview" -> {
+                    try {
+                        val uri = catalog.uri(call.text("uri"))
+                        val mime = contentResolver.getType(uri)
+                        require(mime in setOf("image/jpeg", "video/mp4"))
+                        startActivity(Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, mime)
+                            clipData = android.content.ClipData.newRawUri("", uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        })
+                        reply.success(null)
+                    } catch (_: Exception) {
+                        reply.error("cannot_open", "Не удалось открыть просмотр. Проверьте доступ и наличие приложения для фото или видео.", null)
+                    }
+                }
                 "pick" -> pick(reply, multiple = call.argument<Boolean>("multiple") != false)
                 "beginForegroundWork" -> beginForegroundWork(call, reply)
                 "endForegroundWork" -> {
@@ -139,6 +155,7 @@ class MainActivity : FlutterActivity() {
             try {
                 val result = withContext(Dispatchers.IO) {
                     when (call.method) {
+                        "catalogHistoryMatch" -> catalog.matches(call.text("uri"), call.text("sha256"))
                         "catalogPage" -> catalog.page(
                             call.argument<String>("kind") ?: "all",
                             call.argument<String>("sort") ?: "largest",
@@ -153,7 +170,9 @@ class MainActivity : FlutterActivity() {
                                 // Opening verifies the current grant; metadata alone is not proof of access.
                                 contentResolver.openAssetFileDescriptor(uri, "r")?.use { }
                                     ?: error("Media is unavailable")
-                                local.selection(uri)
+                                local.selection(uri).also {
+                                    require(it["mime"] in setOf("image/jpeg", "video/mp4"))
+                                }
                             }
                         }
                         else -> catalog.thumbnail(call.text("uri"))
@@ -325,7 +344,7 @@ class MainActivity : FlutterActivity() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/jpeg", "video/mp4"))
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
