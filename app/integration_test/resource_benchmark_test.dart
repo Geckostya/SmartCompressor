@@ -120,7 +120,8 @@ void main() {
               record['outputPath'] = retained.path;
             } finally {
               record['stagedSourceUnchanged'] =
-                  !await source.exists() || await fileHash(source) == digest;
+                  await source.exists() && await fileHash(source) == digest;
+              expect(record['stagedSourceUnchanged'], isTrue);
               await media.invokeMethod<void>('release', {'id': id});
               if (folder.existsSync()) await folder.delete(recursive: true);
             }
