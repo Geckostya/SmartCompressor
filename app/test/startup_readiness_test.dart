@@ -57,8 +57,8 @@ void main() {
       expect(peerStarted, isTrue);
       await tester.pumpAndSettle();
       // These were the old startup assertions: both pass while native is busy.
-      expect(find.text('Сжать фото и видео'), findsOneWidget);
-      expect(find.text('Выбрать фото и видео'), findsOneWidget);
+      expect(find.byKey(const Key('pick-media')), findsOneWidget);
+      expect(find.text('Выбрать файлы'), findsOneWidget);
       expect(nativeBusy, isTrue);
       expect(
         tester

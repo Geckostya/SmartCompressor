@@ -153,6 +153,11 @@ final class CompanionServer {
   final String worker;
   final void Function()? onChange;
   final _jobs = <String, Json>{};
+  final _verificationBytes = <String, int>{};
+  Map<String, int>? _lastEncoderMemory;
+
+  /// Local read-only diagnostic. Never sent to a peer or written to the journal.
+  Map<String, int>? get lastEncoderMemory => _lastEncoderMemory;
   static const _storageWaitReasons = {
     'no_space',
     'storage_error',
@@ -160,6 +165,7 @@ final class CompanionServer {
     'worker_unavailable',
     'worker_limits_unavailable',
     'worker_stopped',
+    'worker_stalled',
   };
 
   final _unwrittenStorageWait = <String, String>{};
@@ -228,11 +234,19 @@ final class CompanionServer {
   int get reservedBytes => _jobs.values.fold(0, (sum, job) {
     final retainedInput = _retainedInputs[job['id']] ?? 0;
     return switch (job['state']) {
-      'cancelled' =>
-        sum + retainedInput + _retainedBytes(job) + _retainedPartialBytes(job),
-      'failed' => sum + retainedInput,
-      'ready' || 'delivered' => sum + _retainedBytes(job) + retainedInput,
-      _ => sum + (job['bytes'] as int) + mediaOutputBudget(job['bytes'] as int),
+      'cancelled' => addMediaBytes(
+        addMediaBytes(addMediaBytes(sum, retainedInput), _retainedBytes(job)),
+        _retainedPartialBytes(job),
+      ),
+      'failed' => addMediaBytes(sum, retainedInput),
+      'ready' || 'delivered' => addMediaBytes(
+        addMediaBytes(sum, _retainedBytes(job)),
+        retainedInput,
+      ),
+      _ => addMediaBytes(
+        addMediaBytes(sum, job['bytes'] as int),
+        mediaOutputBudget(job['bytes'] as int),
+      ),
     };
   });
   List<Json> get jobs => _jobs.values
@@ -847,7 +861,7 @@ final class CompanionServer {
     if (!fileName.hasMatch(name) ||
         !name.endsWith('.${_extension(job)}') ||
         bytes < 1 ||
-        bytes > mediaOutputBudget(job['bytes'] as int) ||
+        bytes > companionMaxFileBytes ||
         !_digest.hasMatch(digest)) {
       _delete(checkpoint);
       return false;
@@ -905,7 +919,7 @@ final class CompanionServer {
         'verify',
         input.path,
         output.path,
-      ], const Duration(seconds: 30));
+      ]);
       if (reply['bytes'] is! int ||
           reply['mime'] is! String ||
           reply['hasAudio'] is! bool) {
@@ -998,6 +1012,7 @@ final class CompanionServer {
 
   Json _public(Json job) => {
     ...job,
+    'verificationBytes': ?_verificationBytes[job['id']],
     if (job['state'] == 'queued' || job['state'] == 'encoding')
       if (_unwrittenStorageWait[job['id']] case final code?) ...{
         'state': 'storage_wait',
@@ -1015,32 +1030,70 @@ final class CompanionServer {
 
   Future<Json> _runWorker(List<String> arguments) async {
     final process = await _startWorker(arguments);
-    return _workerReply(process, const Duration(seconds: 30));
+    return _workerReply(process, const Duration(minutes: 2));
   }
 
-  Future<Json> _runJobWorker(
-    String id,
-    List<String> arguments,
-    Duration limit,
-  ) async {
+  Future<Json> _runJobWorker(String id, List<String> arguments) async {
     final process = await _startWorker(arguments);
     _encoder = process;
     try {
       if (_closed || _jobs[id]!['state'] == 'cancelled') process.kill();
-      return await _workerReply(process, limit);
+      return await _workerReply(
+        process,
+        const Duration(minutes: 2),
+        onMemory: arguments.first == 'encode'
+            ? (value) => _lastEncoderMemory = Map.unmodifiable(value)
+            : null,
+      );
     } finally {
       _encoder = null;
     }
   }
 
-  Future<Json> _workerReply(Process process, Duration limit) async {
+  Future<Json> _workerReply(
+    Process process,
+    Duration limit, {
+    void Function(Map<String, int>)? onMemory,
+  }) async {
     final output = utf8.decoder.bind(process.stdout).join();
-    final errors = process.stderr.drain<void>();
-    final timeout = Timer(limit, () => process.kill());
+    final elapsed = Stopwatch()..start();
+    var lastAdvance = Duration.zero;
+    String? previous;
+    var stalled = false;
+    final errors = utf8.decoder
+        .bind(process.stderr)
+        .transform(const LineSplitter())
+        .forEach((line) {
+          if (line.startsWith('SC_MEMORY ')) {
+            try {
+              final value = jsonDecode(line.substring(10));
+              if (value is Map &&
+                  value.values.every((item) => item is int && item >= 0)) {
+                onMemory?.call(value.cast<String, int>());
+              }
+            } on FormatException {
+              /* An invalid diagnostic is not media proof. */
+            }
+          }
+          if (RegExp(r'^SC_PROGRESS [a-z_]+ [0-9]+$').hasMatch(line) &&
+              line != previous) {
+            previous = line;
+            lastAdvance = elapsed.elapsed;
+          }
+        });
+    // No total encode deadline: only actual byte/frame/phase advancement extends
+    // this watchdog. Repeated heartbeat lines do not count as progress.
+    final timeout = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (elapsed.elapsed - lastAdvance >= limit) {
+        stalled = true;
+        process.kill();
+      }
+    });
     try {
       final status = await process.exitCode;
       final reply = await output;
       await errors;
+      if (stalled) throw const _Failure('worker_stalled');
       if (reply.isEmpty) throw const _Failure('worker_stopped');
       final data = jsonDecode(reply);
       if (data is! Json) throw const _Failure('worker_failed');
@@ -1151,7 +1204,8 @@ final class CompanionServer {
         'outputReserveBytes': mediaOutputReserve,
         'available': space['available'],
         'reserveBytes': _limits.reserveBytes,
-        'quotaAvailable': max(0, _limits.quotaBytes - reservedBytes),
+        if (_limits.quotaBytes > 0)
+          'quotaAvailable': max(0, _limits.quotaBytes - reservedBytes),
       });
       return;
     }
@@ -1211,7 +1265,7 @@ final class CompanionServer {
           latest['state'] == 'cancelled' &&
           resultBytes is int &&
           resultBytes > 0 &&
-          resultBytes <= mediaOutputBudget(latest['bytes'] as int) &&
+          resultBytes <= companionMaxFileBytes &&
           resultHash is String &&
           _digest.hasMatch(resultHash);
       if ((latest['state'] != 'ready' &&
@@ -1308,8 +1362,7 @@ final class CompanionServer {
             (modified is! int || modified < 0 || modified > 253402300799))) {
       throw const _Failure('invalid_manifest', 422);
     }
-    if (bytes > companionMaxFileBytes ||
-        (mime == 'image/jpeg' && bytes > mediaOutputReserve)) {
+    if (bytes > companionMaxFileBytes) {
       throw const _Failure('file_limit', 422);
     }
     if (profile != 'quality' && profile != 'compact') {
@@ -1378,11 +1431,18 @@ final class CompanionServer {
       throw const _Failure('codec_unavailable', 422);
     }
     if (visibleJobs.length >= 2048 ||
-        reservedBytes + bytes + mediaOutputBudget(bytes) > _limits.quotaBytes) {
+        (_limits.quotaBytes > 0 &&
+            addMediaBytes(
+                  reservedBytes,
+                  addMediaBytes(bytes, mediaOutputBudget(bytes)),
+                ) >
+                _limits.quotaBytes)) {
       throw const _Failure('companion_quota', 507);
     }
-    if ((space['available'] as int) <
-        bytes + mediaOutputBudget(bytes) + _limits.reserveBytes) {
+    final available = space['available'] as int;
+    if (bytes > available ||
+        mediaOutputBudget(bytes) > available - bytes ||
+        _limits.reserveBytes > available - bytes - mediaOutputBudget(bytes)) {
       throw const _Failure('no_space', 507);
     }
     _folder(manifest).createSync();
@@ -1494,8 +1554,9 @@ final class CompanionServer {
         }
         if (_closed || _jobs[id]!['state'] == 'cancelled') continue;
         final disk = await _runWorker(['space', root.path]);
-        if ((disk['available'] as int) <
-            mediaOutputBudget(job['bytes'] as int) + _limits.reserveBytes) {
+        final free = disk['available'] as int;
+        final outputBudget = mediaOutputBudget(job['bytes'] as int);
+        if (outputBudget > free || _limits.reserveBytes > free - outputBudget) {
           throw const _Failure('no_space', 507);
         }
         final result = await _runJobWorker(id, [
@@ -1503,10 +1564,10 @@ final class CompanionServer {
           input.path,
           partial.path,
           job['profile'] as String,
-        ], const Duration(minutes: 20));
+        ]);
         final bytes = await partial.length();
         if (bytes < 1 ||
-            bytes > mediaOutputBudget(job['bytes'] as int) ||
+            bytes > companionMaxFileBytes ||
             result['bytes'] != bytes ||
             result['mime'] != job['mime']) {
           throw const _Failure('invalid_result');
@@ -1619,8 +1680,10 @@ final class CompanionServer {
       }
       if (verify) {
         final hash = Sha256();
+        _verificationBytes[id] = 0;
         await for (final chunk in _readResult(id, file, length)) {
           hash.add(chunk);
+          _verificationBytes[id] = _verificationBytes[id]! + chunk.length;
         }
         if (_jobs[id]!['state'] == 'cancelled') return;
         if (!_equal(hash.close(), job['resultSha256'] as String)) {
@@ -1630,6 +1693,7 @@ final class CompanionServer {
       }
       yield* _readResult(id, file, length);
     } finally {
+      _verificationBytes.remove(id);
       await file.close();
     }
   }

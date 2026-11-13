@@ -3,16 +3,22 @@ package com.example.smart_compressor.media.codec
 
 import android.content.Context
 import android.media.MediaCodecInfo
+import android.view.Surface
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.media3.common.ColorInfo
+import androidx.media3.common.Format
+import androidx.media3.common.util.Clock
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.DefaultDecoderFactory
+import androidx.media3.transformer.DefaultAssetLoaderFactory
+import androidx.media3.transformer.Codec
 import androidx.media3.transformer.DefaultMuxer
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
@@ -259,6 +265,21 @@ class CompressionEngine(
             })
         }
         val encoderFactory = encoderBuilder.build()
+        val decoderDelegate = DefaultDecoderFactory.Builder(context).build()
+        val decoderFactory = object : Codec.DecoderFactory by decoderDelegate {
+            override fun createForVideoDecoding(
+                format: Format, surface: Surface, requestSdrToneMapping: Boolean,
+            ): Codec {
+                val decoder = decoderDelegate.createForVideoDecoding(format, surface, requestSdrToneMapping)
+                // Bound the producer to a single unconsumed Surface frame.
+                // Some platform surfaces coalesce early frames even when the
+                // decoder requests allow-frame-drop=0. Backpressure preserves
+                // every frame instead of relaxing output validation.
+                return object : Codec by decoder {
+                    override fun getMaxPendingFrameCount(): Int = 1
+                }
+            }
+        }
 
         val builder = Transformer.Builder(context)
         if (platformColor != null) {
@@ -267,6 +288,7 @@ class CompressionEngine(
         val transformer = builder
             .setVideoMimeType(videoMime)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setAssetLoaderFactory(DefaultAssetLoaderFactory(context, decoderFactory, Clock.DEFAULT))
             .setEncoderFactory(if (platformColor == null) encoderFactory else platformColorEncoder(encoderFactory, platformColor))
             // Use the default muxer factory. Its `long` overload is NOT a timeout:
             // in Media3 1.4.x that parameter is `videoDurationMs`, so passing a

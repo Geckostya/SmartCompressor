@@ -107,6 +107,7 @@ const _reasons = {
   'windows_codec',
   'worker_failed',
   'worker_limits_unavailable',
+  'worker_stalled',
   'worker_unavailable',
   'worker_stopped',
   'wrong_peer',

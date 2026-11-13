@@ -120,7 +120,7 @@ class _SettingsPageState extends State<SettingsPage>
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
-        title: const Text('Сбросить профиль по умолчанию?'),
+        title: const Text('Сбросить настройки сжатия?'),
         content: Text(
           'Выберем «Качество» отдельно для фото и видео и удаление даты и геометки JPEG для новых запусков. Задания, сопряжение и медиа сохранятся. Фото: ${widget.settings.value.photoDestination.relative}; видео: ${widget.settings.value.videoDestination.relative}.',
         ),
@@ -132,7 +132,7 @@ class _SettingsPageState extends State<SettingsPage>
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Сбросить профиль'),
+            child: const Text('Сбросить настройки'),
           ),
         ],
       ),
@@ -341,12 +341,12 @@ class _SettingsPageState extends State<SettingsPage>
                             ),
                           TextButton(
                             onPressed: settings.working ? null : _reset,
-                            child: const Text('Сбросить профиль по умолчанию'),
+                            child: const Text('Сбросить настройки сжатия'),
                           ),
                         ],
                       ),
                     ]),
-                    _section('Сохранение и место', Icons.folder_outlined, [
+                    _section('Сохранение', Icons.folder_outlined, [
                       Text(
                         'Фото',
                         style: Theme.of(context).textTheme.titleMedium,
@@ -387,8 +387,15 @@ class _SettingsPageState extends State<SettingsPage>
                       const Divider(height: 36),
                       Text(
                         free is int
-                            ? 'Свободно во внутреннем хранилище: ${(free / (1024 * 1024)).floor()} МиБ'
-                            : 'Свободное место пока неизвестно',
+                            ? 'Внутренняя память: свободно ${(free / (1024 * 1024)).floor()} МиБ'
+                            : 'Свободное место во внутренней памяти неизвестно',
+                      ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: loadingInfo ? null : _refreshInfo,
+                          child: const Text('Обновить свободное место'),
+                        ),
                       ),
                       Align(
                         alignment: Alignment.centerLeft,
@@ -484,23 +491,25 @@ class _SettingsPageState extends State<SettingsPage>
                             ? 'Версия $version ($code)${sdk is int ? ' · Android API $sdk' : ''}'
                             : 'Версия установленного приложения неизвестна',
                       ),
-                      const Text(
-                        'Приложение бесплатно. Отчёт без имён и содержимого медиа.',
-                      ),
                       if (loadingInfo)
                         const LinearProgressIndicator(
                           semanticsLabel: 'Читаем сведения Android',
                         ),
                       if (infoError case final failure?)
-                        Semantics(liveRegion: true, child: Text(failure)),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Semantics(liveRegion: true, child: Text(failure)),
+                            TextButton(
+                              onPressed: loadingInfo ? null : _refreshInfo,
+                              child: const Text('Повторить чтение сведений'),
+                            ),
+                          ],
+                        ),
                       Wrap(
                         spacing: 10,
                         runSpacing: 10,
                         children: [
-                          TextButton(
-                            onPressed: _refreshInfo,
-                            child: const Text('Обновить сведения'),
-                          ),
                           OutlinedButton(
                             style: _actionStyle,
                             onPressed: jobs.canReadHistory ? _history : null,

@@ -225,14 +225,11 @@ final class CompanionClient {
         (mime == 'image/jpeg' && !metadata.contains('strip'))) {
       throw const CompanionError('unsupported_profile');
     }
-    if (bytes == null ||
-        bytes < 1 ||
-        bytes > maximum ||
-        (mime == 'image/jpeg' && bytes > mediaOutputReserve)) {
+    if (bytes == null || bytes < 1 || bytes > maximum) {
       throw const CompanionError('file_limit');
     }
-    // Old companions reserve their advertised maximum. New companions bound
-    // output to max(input, advertised floor), retaining the old small-file budget.
+    // Old companions reserve their advertised maximum. The newer additive
+    // field estimates output space; encoding still checks live disk resources.
     final outputBudget = outputReserve is int
         ? max(bytes, outputReserve)
         : maximum;
@@ -295,9 +292,29 @@ final class CompanionClient {
     request.contentLength = length;
     request.headers.contentType = ContentType.binary;
     try {
-      await request
-          .addStream(input.openRead())
-          .timeout(const Duration(hours: 1));
+      // A progressing upload has no total wall-clock deadline. An independent
+      // watchdog also covers socket backpressure (a paused stream's own timeout
+      // would stop counting while the socket is stalled).
+      Timer? idle;
+      void progress() {
+        idle?.cancel();
+        idle = Timer(
+          _timeout,
+          () => request.abort(const CompanionError('transfer_timeout')),
+        );
+      }
+
+      progress();
+      try {
+        await request.addStream(
+          input.openRead().map((chunk) {
+            progress();
+            return chunk;
+          }),
+        );
+      } finally {
+        idle?.cancel();
+      }
       return await _reply(await request.close().timeout(_timeout));
     } catch (_) {
       request.abort();
@@ -326,9 +343,9 @@ final class CompanionClient {
     );
     var created = false;
     try {
-      final response = await request.close().timeout(
-        verifyStoredResult ? const Duration(minutes: 10) : _timeout,
-      );
+      final response = verifyStoredResult
+          ? await _closeWhileVerifying(request, id)
+          : await request.close().timeout(_timeout);
       if (response.statusCode != 200) {
         await _reply(response);
         throw const CompanionError('invalid_result');
@@ -379,6 +396,47 @@ final class CompanionClient {
         }
       }
       rethrow;
+    }
+  }
+
+  Future<HttpClientResponse> _closeWhileVerifying(
+    HttpClientRequest request,
+    String id,
+  ) async {
+    Timer? idle;
+    var active = true;
+    var polling = false;
+    int? previous;
+    void advance() {
+      idle?.cancel();
+      idle = Timer(
+        const Duration(minutes: 2),
+        () => request.abort(const CompanionError('transfer_timeout')),
+      );
+    }
+
+    advance();
+    final poll = Timer.periodic(const Duration(seconds: 2), (_) async {
+      if (polling || !active) return;
+      polling = true;
+      try {
+        final value = (await status(id))['verificationBytes'];
+        if (active && value is int && (previous == null || value > previous!)) {
+          previous = value;
+          advance();
+        }
+      } on Object {
+        // An unreachable peer never extends the progress watchdog.
+      } finally {
+        polling = false;
+      }
+    });
+    try {
+      return await request.close();
+    } finally {
+      active = false;
+      poll.cancel();
+      idle?.cancel();
     }
   }
 

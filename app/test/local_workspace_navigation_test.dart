@@ -82,7 +82,7 @@ void main() {
       expect(find.text('Сверить и продолжить'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(find.text('Сжать фото и видео'), findsOneWidget);
+      expect(find.byKey(const Key('pick-media')), findsOneWidget);
       expect(storageReads, 1);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -154,7 +154,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Выбрать через Android'));
     await pumpUntil(() => calls.any((call) => call.method == 'stage'));
-    expect(find.text('Сжать фото и видео'), findsOneWidget);
+    expect(find.byKey(const Key('pick-media')), findsOneWidget);
     final cancel = find.widgetWithText(OutlinedButton, 'Отменить очередь');
     expect(cancel, findsOneWidget);
     await tester.tap(cancel);

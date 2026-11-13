@@ -94,7 +94,7 @@ void main() {
               pick.evaluate().isNotEmpty &&
               tester.widget<FilledButton>(pick).onPressed != null,
         );
-        expect(find.text('Сжать фото и видео'), findsOneWidget);
+        expect(find.byKey(const Key('pick-media')), findsOneWidget);
         final workspace = tester.state(find.byType(LocalWorkspace));
         await capture('selection');
         SettingsPage? firstSettings;
@@ -135,7 +135,7 @@ void main() {
           // runtime. This is not a physical button/gesture injection test.
           await tester.binding.handlePopRoute();
           await tester.pumpAndSettle();
-          expect(find.text('Сжать фото и видео'), findsOneWidget);
+          expect(find.byKey(const Key('pick-media')), findsOneWidget);
           expect(find.byType(BackButton), findsNothing);
           expect(tester.state(find.byType(LocalWorkspace)), same(workspace));
           expect(tester.takeException(), isNull);

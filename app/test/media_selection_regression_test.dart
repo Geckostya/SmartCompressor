@@ -215,7 +215,7 @@ void main() {
   );
 
   test('large stream budgets keep legacy peers and 64-bit quota checks', () {
-    final bytes = 3 * 1024 * 1024 * 1024;
+    final bytes = 5 * 1024 * 1024 * 1024;
     final capabilities = <String, dynamic>{
       'media': ['video/mp4'],
       'profiles': ['quality'],

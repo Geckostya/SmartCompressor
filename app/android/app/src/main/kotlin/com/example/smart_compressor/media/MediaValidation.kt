@@ -10,7 +10,6 @@ import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.container.NalUnitUtil
-import java.io.DataInputStream
 import java.io.EOFException
 import java.io.File
 import kotlin.math.abs
@@ -136,10 +135,8 @@ internal data class MediaDetails(
 }
 
 internal object MediaValidation {
-    const val MAX_BYTES = 4L * 1024 * 1024 * 1024
-    const val MAX_PHOTO_BYTES = 256L * 1024 * 1024
-    private const val MAX_VIDEO_DURATION = 10 * 60 * 1000L
-    private const val MAX_PIXELS = 25_000_000L
+    // File/URI APIs represent lengths with a signed 64-bit value.
+    const val MAX_BYTES = Long.MAX_VALUE
 
     fun inspect(
         file: File,
@@ -149,14 +146,12 @@ internal object MediaValidation {
         report: Boolean = false,
     ): MediaDetails {
         if (!file.isFile || file.length() < 12) bad("Файл пуст или повреждён")
-        if (file.length() > MAX_BYTES) throw MediaProblem("file_limit", "Файл больше 4 ГиБ")
         val header = ByteArray(12)
         file.inputStream().use { stream ->
             if (stream.read(header) != header.size) bad("Не удалось прочитать заголовок")
         }
         return when {
             header[0] == 0xff.toByte() && header[1] == 0xd8.toByte() -> {
-                if (file.length() > MAX_PHOTO_BYTES) throw MediaProblem("file_limit", "JPEG больше 256 МиБ; предел декодирования — 25 Мп")
                 photo(file)
             }
             String(header, 4, 4, Charsets.US_ASCII) == "ftyp" &&
@@ -216,24 +211,71 @@ internal object MediaValidation {
         }
     }
 
+    /** Bulk entropy scan: BufferedInputStream.read() otherwise takes a monitor
+     * for every encoded byte, which dominates validation of large JPEGs. */
+    private class JpegInput(file: File) : java.io.Closeable {
+        private val stream = file.inputStream()
+        private val buffer = ByteArray(64 * 1024)
+        private var position = 0
+        private var count = 0
+
+        private fun refill() {
+            if (position < count) return
+            count = stream.read(buffer)
+            position = 0
+            if (count < 0) throw EOFException()
+        }
+
+        fun readUnsignedByte(): Int {
+            refill()
+            return buffer[position++].toInt() and 0xff
+        }
+
+        fun readUnsignedShort() = (readUnsignedByte() shl 8) or readUnsignedByte()
+
+        fun skipBytes(bytes: Int): Int {
+            var remaining = bytes
+            while (remaining > 0) {
+                refill()
+                val step = minOf(remaining, count - position)
+                position += step
+                remaining -= step
+            }
+            return bytes
+        }
+
+        fun marker(inScan: Boolean): Int {
+            if (inScan) {
+                do {
+                    refill()
+                    while (position < count && buffer[position] != 0xff.toByte()) position++
+                } while (position == count)
+            }
+            if (readUnsignedByte() != 0xff) bad("JPEG не читается")
+            var marker: Int
+            do { marker = readUnsignedByte() } while (marker == 0xff)
+            return marker
+        }
+
+        fun atEnd(): Boolean = try {
+            readUnsignedByte()
+            false
+        } catch (_: EOFException) { true }
+
+        override fun close() = stream.close()
+    }
+
     private fun requireSingleJpeg(file: File) {
         try {
-            DataInputStream(file.inputStream().buffered()).use { input ->
+            JpegInput(file).use { input ->
                 if (input.readUnsignedShort() != 0xffd8) bad("JPEG не читается")
                 var inScan = false
                 while (true) {
-                    if (input.readUnsignedByte() != 0xff) {
-                        if (!inScan) bad("JPEG не читается")
-                        continue
-                    }
-                    var marker: Int
-                    do {
-                        marker = input.readUnsignedByte()
-                    } while (marker == 0xff)
+                    val marker = input.marker(inScan)
                     if (inScan && (marker == 0x00 || marker in 0xd0..0xd7)) continue
                     when (marker) {
                         0xd9 -> {
-                            if (input.read() != -1) {
+                            if (!input.atEnd()) {
                                 unsupported("JPEG содержит дополнительные данные после основного изображения")
                             }
                             return
@@ -260,10 +302,11 @@ internal object MediaValidation {
         val width = bounds.outWidth
         val height = bounds.outHeight
         if (width <= 0 || height <= 0) bad("JPEG не читается")
-        if (width.toLong() * height > MAX_PIXELS) unsupported("Фото больше 25 Мп")
         if (bounds.outColorSpace?.isSrgb == false) unsupported("Поддерживается JPEG в sRGB")
+        var sample = 1
+        while (maxOf(width, height) / sample > 512 && sample <= Int.MAX_VALUE / 2) sample *= 2
         val bitmap = BitmapFactory.decodeFile(
-            file.path, BitmapFactory.Options().apply { inSampleSize = 4 },
+            file.path, BitmapFactory.Options().apply { inSampleSize = sample },
         ) ?: bad("Не удалось декодировать JPEG")
         try {
             if (Build.VERSION.SDK_INT >= 34 && bitmap.hasGainmap()) {
@@ -332,13 +375,10 @@ internal object MediaValidation {
             val width = format.number(MediaFormat.KEY_WIDTH)
             val height = format.number(MediaFormat.KEY_HEIGHT)
             if (width <= 0 || height <= 0) bad("Не удалось определить размеры видео")
-            if (maxOf(width, height) > 3840 || minOf(width, height) > 2160 ||
-                format.number(MediaFormat.KEY_FRAME_RATE) > 60
-            ) unsupported("Поддерживается видео до 4K и 60 кадров/с")
             retriever.setDataSource(file.path)
             val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: bad("Не удалось определить длительность видео")
-            if (duration !in 1..MAX_VIDEO_DURATION) unsupported("Видео длиннее 10 минут или без длительности")
+            if (duration < 1) unsupported("Не удалось определить положительную длительность видео")
             val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
                 ?.toIntOrNull() ?: 0
             if (rotation !in listOf(0, 90, 180, 270)) unsupported("Нестандартный поворот видео")
@@ -420,11 +460,10 @@ internal object MediaValidation {
             val first = extractor.sampleTime
             var last = first
             val gaps = mutableListOf<LongRange>()
-            val limit = MAX_VIDEO_DURATION * 1000L + AUDIO_TIMING_TOLERANCE_US
-            if (first !in -AUDIO_TIMING_TOLERANCE_US..limit) bad("Некорректное начало дорожки AAC")
+            if (first < -AUDIO_TIMING_TOLERANCE_US) bad("Некорректное начало дорожки AAC")
             while (extractor.advance()) {
                 val time = extractor.sampleTime
-                if (time < last || time > limit) bad("Некорректные отметки времени AAC")
+                if (time < last) bad("Некорректные отметки времени AAC")
                 if (time - last > AUDIO_TIMING_TOLERANCE_US) gaps.add(last..time)
                 last = time
             }

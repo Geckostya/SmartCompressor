@@ -42,7 +42,7 @@ class CompanionStorageSettings {
   final bool keepAwake;
   final int deliveredDays;
   factory CompanionStorageSettings.fromJson(Map<String, dynamic> data) {
-    if (data['schema'] != 1 ||
+    if (!const [1, 2].contains(data['schema']) ||
         data['root'] is! String ||
         data['storeId'] is! String ||
         data['quotaBytes'] is! int ||
@@ -55,7 +55,11 @@ class CompanionStorageSettings {
       root: data['root'] as String,
       storeId: data['storeId'] as String,
       limits: CompanionLimits(
-        quotaBytes: data['quotaBytes'] as int,
+        // Schema 1 silently imposed the old 1 GiB default. Schema 2 records
+        // explicit optional user quotas; zero means admission by free space.
+        quotaBytes: data['schema'] == 1 && data['quotaBytes'] == 1024 * mebibyte
+            ? 0
+            : data['quotaBytes'] as int,
         reserveBytes: data['reserveBytes'] as int,
       ),
       keepAwake: data['keepAwake'] as bool,
@@ -63,7 +67,7 @@ class CompanionStorageSettings {
     );
   }
   Map<String, dynamic> toJson() => {
-    'schema': 1,
+    'schema': 2,
     'root': root,
     'storeId': storeId,
     'quotaBytes': limits.quotaBytes,

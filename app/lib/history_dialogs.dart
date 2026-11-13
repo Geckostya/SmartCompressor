@@ -50,11 +50,24 @@ Future<void> showDiagnosticReport(
     builder: (context) => AlertDialog(
       scrollable: true,
       title: const Text('Диагностический отчёт'),
-      content: Text(
-        'Событий: ${report.eventCount}. В JSON войдут тип устройства, '
-        'ID заданий и попыток, порядок стадий, маршрут, коды причин и отметки о копии или квитанции. '
-        'Отчёт исключает имена и пути к файлам, хеши, медиа, геометки, '
-        'учётные данные и время устройства.',
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('Событий: ${report.eventCount}'),
+          const SizedBox(height: 16),
+          Text('В отчёте', style: Theme.of(context).textTheme.titleMedium),
+          const Text(
+            'Тип устройства, ID заданий и попыток, стадии, маршрут, '
+            'коды причин, отметки о копии и квитанции.',
+          ),
+          const SizedBox(height: 16),
+          Text('Не включается', style: Theme.of(context).textTheme.titleMedium),
+          const Text(
+            'Имена и пути файлов, хеши, медиа, геометки, '
+            'учётные данные и время устройства.',
+          ),
+        ],
       ),
       actions: [
         TextButton(

@@ -22,8 +22,8 @@ void main() {
       await tester.pumpAndSettle();
       if (Platform.isAndroid) {
         await waitForWorkspaceReady(tester);
-        expect(find.text('Сжать фото и видео'), findsOneWidget);
-        expect(find.text('Выбрать фото и видео'), findsOneWidget);
+        expect(find.byKey(const Key('pick-media')), findsOneWidget);
+        expect(find.text('Выбрать файлы'), findsOneWidget);
         // Probe the real serialized native channel before another test stages
         // a fixture. This must not race startup's readPeer operation.
         await const MethodChannel('smartcompressor/media')
@@ -257,9 +257,8 @@ void main() {
           server.jobs.singleWhere((job) => job['id'] == ready)['retainedBytes'],
           0,
         );
-        // A tiny pending input reserves the advertised output floor, rather
-        // than the new global maximum of 4 GiB for every small job.
-        expect(server.reservedBytes, 256 * 1024 * 1024 + 5);
+        // A tiny pending input reserves an estimated copy of its own size.
+        expect(server.reservedBytes, 10);
         expect(
           await client.receipt(ready, receipt(ready)),
           containsPair('resultCleared', true),

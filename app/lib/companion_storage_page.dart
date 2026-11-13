@@ -166,6 +166,24 @@ class _CompanionStoragePageState extends State<CompanionStoragePage> {
   }
 
   String _space(int bytes) => '${(bytes / mebibyte).toStringAsFixed(1)} МиБ';
+
+  Widget _section(String title, List<Widget> children) => Card(
+    margin: const EdgeInsets.only(bottom: 16),
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+          ),
+          const SizedBox(height: 16),
+          ...children,
+        ],
+      ),
+    ),
+  );
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: storage,
@@ -189,226 +207,228 @@ class _CompanionStoragePageState extends State<CompanionStoragePage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        'Рабочая папка',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 8),
-                      SelectableText(storage.value.root),
-                      if (storage.error != null)
-                        Semantics(
-                          liveRegion: true,
-                          child: Text(storage.error!),
-                        ),
-                      if (storage.notice != null)
-                        Semantics(
-                          liveRegion: true,
-                          child: Text(storage.notice!),
-                        ),
-                      Text(
-                        storage.freeBytes == null
-                            ? 'Свободное место: неизвестно'
-                            : 'Свободно: ${_space(storage.freeBytes!)}',
-                      ),
-                      if (server != null)
+                      _section('Рабочая папка', [
+                        SelectableText(storage.value.root),
+                        if (storage.error != null)
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(storage.error!),
+                          ),
+                        if (storage.notice != null)
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(storage.notice!),
+                          ),
                         Text(
-                          'Зарезервировано: ${_space(server.reservedBytes)} из ${_space(storage.value.limits.quotaBytes)}',
+                          storage.freeBytes == null
+                              ? 'Свободное место: неизвестно'
+                              : 'Свободно: ${_space(storage.freeBytes!)}',
                         ),
-                      const SizedBox(height: 8),
-                      if (!storage.canConfigure &&
-                          !storage.busy &&
-                          storage.error != null)
-                        TextButton(
-                          onPressed: storage.retryInitialization,
-                          child: const Text('Повторить чтение настроек'),
-                        ),
-                      if (storage.needsSetup)
-                        const Text(
-                          'Выберите место до включения приёма. В выбранном каталоге будет создана папка SmartCompressor.',
-                        ),
-                      if (configured)
-                        const Text(
-                          'Для переноса выключите приём, доставьте или отмените незавершённые задания и очистите рабочие файлы. Журнал и сопряжение переносятся с проверкой.',
-                        ),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 10,
-                        children: [
-                          if (storage.needsSetup)
-                            FilledButton(
-                              onPressed: enabled
-                                  ? () async {
-                                      await storage.useDefault();
-                                      await storage.refreshSpace();
-                                    }
-                                  : null,
-                              child: const Text(
-                                'Использовать предложенную папку',
-                              ),
-                            ),
-                          OutlinedButton(
-                            onPressed: enabled ? () => _select(false) : null,
-                            child: Text(
-                              configured
-                                  ? 'Перенести в другую папку'
-                                  : 'Выбрать папку',
-                            ),
+                        if (server != null)
+                          Text(
+                            storage.value.limits.quotaBytes == 0
+                                ? 'Зарезервировано: ${_space(server.reservedBytes)}. Квота не задана.'
+                                : 'Зарезервировано: ${_space(server.reservedBytes)} из ${_space(storage.value.limits.quotaBytes)}',
                           ),
-                          if (configured)
-                            TextButton(
-                              onPressed: enabled ? () => _select(true) : null,
-                              child: const Text('Указать прежнюю папку'),
-                            ),
+                        const SizedBox(height: 8),
+                        if (!storage.canConfigure &&
+                            !storage.busy &&
+                            storage.error != null)
                           TextButton(
-                            onPressed: enabled ? storage.refreshSpace : null,
-                            child: const Text('Обновить место'),
+                            onPressed: storage.retryInitialization,
+                            child: const Text('Повторить чтение настроек'),
                           ),
-                          if (configured && server?.storageLoaded != true)
-                            TextButton(
-                              onPressed: enabled ? storage.reopen : null,
-                              child: const Text('Повторить открытие'),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 18),
-                      Text(
-                        'Квота и хранение',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 8),
-                      Form(
-                        key: _form,
-                        child: Column(
+                        if (storage.needsSetup)
+                          const Text(
+                            'Выберите место до включения приёма. В выбранном каталоге будет создана папка SmartCompressor.',
+                          ),
+                        if (configured)
+                          const ExpansionTile(
+                            tilePadding: EdgeInsets.zero,
+                            title: Text('Как перенести рабочую папку'),
+                            children: [
+                              Text(
+                                'Выключите приём, доставьте или отмените незавершённые задания и очистите рабочие файлы. Журнал и сопряжение переносятся с проверкой.',
+                              ),
+                            ],
+                          ),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 10,
                           children: [
-                            TextFormField(
-                              initialValue: '$_quota',
-                              enabled: enabled && configured,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Квота, МиБ',
+                            if (storage.needsSetup)
+                              FilledButton(
+                                onPressed: enabled
+                                    ? () async {
+                                        await storage.useDefault();
+                                        await storage.refreshSpace();
+                                      }
+                                    : null,
+                                child: const Text('Использовать эту папку'),
                               ),
-                              validator: (s) {
-                                final n = int.tryParse(s ?? '');
-                                if (n == null || n < 512 || n > 1048576) {
-                                  return 'От 512 до 1048576 МиБ';
-                                }
-                                return null;
-                              },
-                              onChanged: (s) => _quota = int.tryParse(s) ?? 0,
+                            OutlinedButton(
+                              onPressed: enabled ? () => _select(false) : null,
+                              child: Text(
+                                configured
+                                    ? 'Перенести в другую папку'
+                                    : 'Выбрать папку',
+                              ),
                             ),
-                            const SizedBox(height: 8),
-                            TextFormField(
-                              initialValue: '$_reserve',
-                              enabled: enabled && configured,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Резерв свободного места, МиБ',
+                            if (configured)
+                              TextButton(
+                                onPressed: enabled ? () => _select(true) : null,
+                                child: const Text('Указать прежнюю папку'),
                               ),
-                              validator: (s) {
-                                final n = int.tryParse(s ?? '');
-                                if (n == null || n < 16 || n > 4096) {
-                                  return 'От 16 до 4096 МиБ';
-                                }
-                                return null;
-                              },
-                              onChanged: (s) => _reserve = int.tryParse(s) ?? 0,
+                            TextButton(
+                              onPressed: enabled ? storage.refreshSpace : null,
+                              child: const Text('Обновить место'),
                             ),
-                            const SizedBox(height: 8),
-                            DropdownButtonFormField<int>(
-                              initialValue: _days,
-                              isExpanded: true,
-                              decoration: const InputDecoration(
-                                labelText: 'Очистка доставленных копий',
+                            if (configured && server?.storageLoaded != true)
+                              TextButton(
+                                onPressed: enabled ? storage.reopen : null,
+                                child: const Text('Повторить открытие'),
                               ),
-                              items: const [
-                                DropdownMenuItem(
-                                  value: 0,
-                                  child: Text('Только вручную'),
+                          ],
+                        ),
+                      ]),
+                      _section('Хранение и обработка', [
+                        Form(
+                          key: _form,
+                          child: Column(
+                            children: [
+                              TextFormField(
+                                initialValue: '$_quota',
+                                enabled: enabled && configured,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  labelText: 'Предел хранения, МиБ',
+                                  helperText: '0 — по свободному месту',
                                 ),
-                                DropdownMenuItem(
-                                  value: 1,
-                                  child: Text('Через сутки'),
+                                validator: (s) {
+                                  final n = int.tryParse(s ?? '');
+                                  if (n == null || n < 0 || n > 8796093022207) {
+                                    return 'Введите неотрицательное число МиБ';
+                                  }
+                                  return null;
+                                },
+                                onChanged: (s) => _quota = int.tryParse(s) ?? 0,
+                              ),
+                              const SizedBox(height: 8),
+                              TextFormField(
+                                initialValue: '$_reserve',
+                                enabled: enabled && configured,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  labelText: 'Резерв свободного места, МиБ',
                                 ),
-                                DropdownMenuItem(
-                                  value: 7,
-                                  child: Text('Через 7 дней'),
+                                validator: (s) {
+                                  final n = int.tryParse(s ?? '');
+                                  if (n == null || n < 0 || n > 8796093022207) {
+                                    return 'Введите неотрицательное число МиБ';
+                                  }
+                                  return null;
+                                },
+                                onChanged: (s) =>
+                                    _reserve = int.tryParse(s) ?? 0,
+                              ),
+                              const SizedBox(height: 8),
+                              DropdownButtonFormField<int>(
+                                initialValue: _days,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Очистка доставленных копий',
                                 ),
-                                DropdownMenuItem(
-                                  value: 30,
-                                  child: Text('Через 30 дней'),
-                                ),
-                              ],
-                              onChanged: enabled && configured
-                                  ? (value) => setState(() => _days = value!)
-                                  : null,
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 0,
+                                    child: Text('Только вручную'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 1,
+                                    child: Text('Через сутки'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 7,
+                                    child: Text('Через 7 дней'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 30,
+                                    child: Text('Через 30 дней'),
+                                  ),
+                                ],
+                                onChanged: enabled && configured
+                                    ? (value) => setState(() => _days = value!)
+                                    : null,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Квота учитывает вход и возможный результат. Её уменьшение не удаляет данные. Недоставленное не очищается по сроку. Старые квитанции без даты остаются до ручной очистки.',
+                        ),
+                        const Divider(height: 32),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Не давать ПК уснуть во время обработки и передачи',
+                          ),
+                          subtitle: const Text(
+                            'Монитор может гаснуть. Ручной сон, закрытие крышки и отключение питания остаются под управлением Windows.',
+                          ),
+                          value: _awake,
+                          onChanged: enabled && configured
+                              ? (v) => setState(() => _awake = v)
+                              : null,
+                        ),
+                        FilledButton(
+                          onPressed: enabled && configured ? _save : null,
+                          child: const Text('Сохранить настройки'),
+                        ),
+                      ]),
+                      _section('Запуск и выход', [
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Открывать спутник при входе в Windows',
+                          ),
+                          subtitle: Text(
+                            _startupConflict
+                                ? 'В автозапуске зарегистрирована другая установка. Измените её в настройках Windows.'
+                                : 'Приём включается вручную. Для автозапуска оставьте папку приложения на месте.',
+                          ),
+                          value: _startup ?? false,
+                          onChanged:
+                              enabled && _startup != null && !_startupConflict
+                              ? _startupChanged
+                              : null,
+                        ),
+                        const ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
+                          title: Text('Закрытие окна и восстановление'),
+                          children: [
+                            Text(
+                              'Закрытие окна завершает спутник после подтверждения, если он принимает или обрабатывает данные. После сна откройте приложение и выполните сверку на телефоне. Готовые недоставленные копии удерживаются.',
                             ),
                           ],
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Квота учитывает вход и возможный результат. Её уменьшение не удаляет данные. Недоставленное не очищается по сроку. Старые квитанции без даты остаются до ручной очистки.',
-                      ),
-                      const SizedBox(height: 18),
-                      Text(
-                        'Работа приложения',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          'Не давать ПК уснуть во время обработки и передачи',
+                      ]),
+                      _section('Очистка', [
+                        Text(
+                          'Завершённых заданий с рабочими файлами: ${server?.clearableWorkingJobs.length ?? 0}',
                         ),
-                        subtitle: const Text(
-                          'Монитор может гаснуть. Ручной сон, закрытие крышки и отключение питания остаются под управлением Windows.',
+                        OutlinedButton(
+                          onPressed:
+                              enabled &&
+                                  (server?.clearableWorkingJobs.isNotEmpty ??
+                                      false)
+                              ? _clear
+                              : null,
+                          child: const Text(
+                            'Очистить завершённые рабочие файлы',
+                          ),
                         ),
-                        value: _awake,
-                        onChanged: enabled && configured
-                            ? (v) => setState(() => _awake = v)
-                            : null,
-                      ),
-                      FilledButton(
-                        onPressed: enabled && configured ? _save : null,
-                        child: const Text('Сохранить настройки'),
-                      ),
-                      const SizedBox(height: 8),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          'Открывать спутник при входе в Windows',
-                        ),
-                        subtitle: Text(
-                          _startupConflict
-                              ? 'В автозапуске зарегистрирована другая установка. Измените её в настройках Windows.'
-                              : 'Приём включается вручную. Для автозапуска оставьте папку приложения на месте.',
-                        ),
-                        value: _startup ?? false,
-                        onChanged:
-                            enabled && _startup != null && !_startupConflict
-                            ? _startupChanged
-                            : null,
-                      ),
-                      const Text(
-                        'Закрытие окна завершает спутник после подтверждения, если он принимает или обрабатывает данные. После сна откройте приложение и выполните сверку на телефоне. Готовые недоставленные копии удерживаются.',
-                      ),
-                      const SizedBox(height: 18),
-                      Text(
-                        'Ручная очистка',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Завершённых заданий с рабочими файлами: ${server?.clearableWorkingJobs.length ?? 0}',
-                      ),
-                      OutlinedButton(
-                        onPressed:
-                            enabled &&
-                                (server?.clearableWorkingJobs.isNotEmpty ??
-                                    false)
-                            ? _clear
-                            : null,
-                        child: const Text('Очистить завершённые рабочие файлы'),
-                      ),
+                      ]),
                       if (storage.busy || _platformBusy) ...[
                         const SizedBox(height: 12),
                         const LinearProgressIndicator(

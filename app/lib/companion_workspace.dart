@@ -643,7 +643,9 @@ class _CompanionEntryState extends State<CompanionEntry> {
                       const SizedBox(height: 12),
                       if (storageLoaded) ...[
                         Text(
-                          'Зарезервировано ${_size(_server!.reservedBytes)} из ${_size(_storage.value.limits.quotaBytes)}',
+                          _storage.value.limits.quotaBytes == 0
+                              ? 'Зарезервировано ${_size(_server!.reservedBytes)}. Квота не задана.'
+                              : 'Зарезервировано ${_size(_server!.reservedBytes)} из ${_size(_storage.value.limits.quotaBytes)}',
                         ),
                         Text(
                           _server!.acceptingNew
@@ -784,6 +786,7 @@ class _JobRow extends StatelessWidget {
       'storage_wait' => switch (job['error']) {
         'no_space' => 'На ПК мало места · вход сохранён',
         'resource_limit' => 'Не хватило ресурсов кодера · вход сохранён',
+        'worker_stalled' => 'Нет прогресса кодирования · нужна сверка',
         _ => 'Хранилище ПК недоступно · нужна сверка',
       },
       'ready' when cleared => 'Возврат с ПК прекращён',

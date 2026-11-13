@@ -13,6 +13,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import com.example.smart_compressor.media.MediaResources
 
 /**
  * Native image compression via the Android imaging stack (BitmapFactory +
@@ -343,11 +344,17 @@ class ImageEngine(private val context: Context) {
         val (tw, th) = targetDimensions(src.width, src.height, maxW, maxH)
         var sample = 1
         while (src.width / (sample * 2) >= tw && src.height / (sample * 2) >= th) sample *= 2
+        MediaResources.requireBitmapMemory(context, (src.width / sample).coerceAtLeast(1), (src.height / sample).coerceAtLeast(1))
         var bmp = source.decode(
             BitmapFactory.Options().apply { inSampleSize = sample },
         ) ?: error("Could not decode image")
-        bmp = bmp.oriented(src.orientation)
-        return if (bmp.width != tw || bmp.height != th) bmp.scaledTo(tw, th) else bmp
+        try {
+            bmp = bmp.oriented(src.orientation)
+            return if (bmp.width != tw || bmp.height != th) bmp.scaledTo(tw, th) else bmp
+        } catch (failure: Throwable) {
+            if (!bmp.isRecycled) bmp.recycle()
+            throw failure
+        }
     }
 
     private fun targetDimensions(w: Int, h: Int, maxW: Int?, maxH: Int?): Pair<Int, Int> {

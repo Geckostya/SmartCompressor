@@ -94,6 +94,32 @@ Widget _properties(List<MediaProperty> rows) => Column(
   ],
 );
 
+Widget _launchProperties(List<MediaProperty> rows) {
+  const details = {'Параметр JPEG', 'Ориентация', 'Видеобитрейт'};
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _properties(
+        rows
+            .where(
+              (row) =>
+                  row.label != 'Исполнитель' && !details.contains(row.label),
+            )
+            .toList(),
+      ),
+      ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        title: const Text('Подробности сжатия'),
+        children: [
+          _properties(
+            rows.where((row) => details.contains(row.label)).toList(),
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
 Future<bool> showCompressionReview(
   BuildContext context, {
   required List<LocalItem> items,
@@ -120,7 +146,7 @@ Future<bool> showCompressionReview(
                 _heading(context, item.name),
                 Text('Исходный размер: ${mediaBytes(item.sourceBytes)}'),
                 const SizedBox(height: 8),
-                _properties(
+                _launchProperties(
                   plannedProperties(
                     item,
                     compact: item.mime == 'image/jpeg'
@@ -218,31 +244,6 @@ Future<void> showMediaResult(BuildContext context, LocalItem item) {
             const Text(
               'Это разница размеров, а не измеренное освобождение места на телефоне.',
             ),
-            const SizedBox(height: 18),
-            _heading(context, 'Исходник'),
-            if (source != null)
-              _properties(measuredProperties(source))
-            else
-              const Text(
-                'Подробные параметры исходника не сохранены или повреждены.',
-              ),
-            const SizedBox(height: 18),
-            _heading(context, 'Проверенная копия'),
-            if (output != null)
-              _properties(measuredProperties(output))
-            else
-              const Text(
-                'Подробные параметры копии не сохранены или повреждены.',
-              ),
-            const SizedBox(height: 8),
-            if (item.mime == 'image/jpeg')
-              const Text(
-                'Профиль JPEG использует сжатие с потерями и нормализацию ориентации. Другие EXIF не переносятся. Доступные измерения приведены выше.',
-              )
-            else
-              const Text(
-                'Видео перекодировано с потерями. Средний битрейт рассчитан по байтам и длительности дорожки. Число кадров и частоты показаны отдельно; средняя частота не описывает переменность кадров. Значения даты/GPS и прочие метаданные MP4 не сравнивались.',
-              ),
             if (item.location case final location?) ...[
               const SizedBox(height: 8),
               Text('Место: $location'),
@@ -254,6 +255,40 @@ Future<void> showMediaResult(BuildContext context, LocalItem item) {
                   ? 'Сведения последней проверки сохранённой копии. Доступность файла проверяется при открытии и перед запросом корзины.'
                   : 'Копия ещё не опубликована в галерее. Удаление исходника недоступно.',
             ),
+            const SizedBox(height: 18),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('Параметры исходника'),
+              children: [
+                if (source != null)
+                  _properties(measuredProperties(source))
+                else
+                  const Text(
+                    'Подробные параметры исходника не сохранены или повреждены.',
+                  ),
+              ],
+            ),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('Проверенная копия'),
+              children: [
+                if (output != null)
+                  _properties(measuredProperties(output))
+                else
+                  const Text(
+                    'Подробные параметры копии не сохранены или повреждены.',
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (item.mime == 'image/jpeg')
+              const Text(
+                'Профиль JPEG использует сжатие с потерями и нормализацию ориентации. Другие EXIF не переносятся. Доступные измерения приведены выше.',
+              )
+            else
+              const Text(
+                'Видео перекодировано с потерями. Средний битрейт рассчитан по байтам и длительности дорожки. Число кадров и частоты показаны отдельно; средняя частота не описывает переменность кадров. Значения даты/GPS и прочие метаданные MP4 не сравнивались.',
+              ),
           ],
         ),
       ),

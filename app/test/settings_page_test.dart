@@ -203,13 +203,17 @@ void main() {
         expect(calls, contains('configureNotifications'));
 
         await reach(tester, find.text('Версия 2.3.4 (17) · Android API 37'));
-        expect(find.textContaining('Приложение бесплатно'), findsOneWidget);
+        expect(find.text('История и диагностика'), findsOneWidget);
         expect(tester.takeException(), isNull);
         if (variant.name == 'phone') {
           infoUnavailable = true;
-          await reach(tester, find.text('Обновить сведения'));
-          await tester.tap(find.text('Обновить сведения'));
+          await reach(tester, find.text('Обновить свободное место'));
+          await tester.tap(find.text('Обновить свободное место'));
           await tester.pumpAndSettle();
+          await reach(
+            tester,
+            find.text('Версия установленного приложения неизвестна'),
+          );
           expect(
             find.text('Версия установленного приложения неизвестна'),
             findsOneWidget,
@@ -272,7 +276,7 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('open-settings')));
     await tester.pumpAndSettle();
-    final reset = find.text('Сбросить профиль по умолчанию');
+    final reset = find.text('Сбросить настройки сжатия');
     await reach(tester, reset);
     await tester.tap(reset);
     await tester.pumpAndSettle();
@@ -281,7 +285,7 @@ void main() {
     expect(stored, '{"schema":9}');
     await tester.tap(reset);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Сбросить профиль'));
+    await tester.tap(find.text('Сбросить настройки'));
     await tester.pumpAndSettle();
     expect(AppPreferences.decode(stored!).photoCompact, isFalse);
     await tester.pageBack();

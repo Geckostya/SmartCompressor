@@ -62,7 +62,9 @@ void main() {
   final image = base64Decode(galleryReviewImageBase64);
   final queueImage = image;
   final output = Platform.isAndroid
-      ? Directory('${Directory.systemTemp.path}/sc-ui-review')
+      ? Directory(
+          '/sdcard/Android/data/com.example.smart_compressor/files/sc-review/media-ui',
+        )
       : Directory('build/verification/media-ui-windows');
 
   Future<void> capture(WidgetTester tester, GlobalKey key, String name) async {

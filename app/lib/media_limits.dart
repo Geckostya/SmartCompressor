@@ -1,7 +1,10 @@
-/// File sizes are disk/stream budgets, not allocations. Decoded image/video
-/// limits remain in the native validators.
-const maxMediaBytes = 4 * 1024 * 1024 * 1024;
-const mediaOutputReserve = 256 * 1024 * 1024;
+/// Signed 64-bit filesystem/protocol representation, not a product size cap.
+/// Admission uses available disk and native decoding uses available memory.
+const maxMediaBytes = 0x7fffffffffffffff;
+// One byte keeps the additive reservation field compatible with older peers.
+const mediaOutputReserve = 1;
 
-int mediaOutputBudget(int inputBytes) =>
-    inputBytes > mediaOutputReserve ? inputBytes : mediaOutputReserve;
+int mediaOutputBudget(int inputBytes) => inputBytes;
+
+int addMediaBytes(int left, int right) =>
+    left > maxMediaBytes - right ? maxMediaBytes : left + right;

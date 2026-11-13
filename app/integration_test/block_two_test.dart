@@ -240,9 +240,9 @@ void main() {
       try {
         await tester.runAsync(storage.initialize);
         await show();
-        expect(find.text('Использовать предложенную папку'), findsOneWidget);
+        expect(find.text('Использовать эту папку'), findsOneWidget);
         await frame('initial-setup');
-        await tester.tap(find.text('Использовать предложенную папку'));
+        await tester.tap(find.text('Использовать эту папку'));
         await tester.pumpAndSettle();
         expect(storage.value.storeId, isNotNull);
         await tester.scrollUntilVisible(

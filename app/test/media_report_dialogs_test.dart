@@ -85,6 +85,10 @@ void main() {
           find.textContaining('Размер и время заранее неизвестны'),
           findsOneWidget,
         );
+        expect(find.text('Параметр JPEG: 65/100, с потерями'), findsNothing);
+        await tester.ensureVisible(find.text('Подробности сжатия').first);
+        await tester.tap(find.text('Подробности сжатия').first);
+        await tester.pumpAndSettle();
         expect(find.text('Параметр JPEG: 65/100, с потерями'), findsOneWidget);
         expect(
           find.textContaining('У MP4 и H.264 разные параметры цвета.'),
@@ -143,6 +147,13 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('-50,0% от исходного размера'), findsOneWidget);
+        expect(
+          find.textContaining('параметры копии не сохранены'),
+          findsNothing,
+        );
+        await tester.ensureVisible(find.text('Проверенная копия'));
+        await tester.tap(find.text('Проверенная копия'));
+        await tester.pumpAndSettle();
         expect(
           find.textContaining('параметры копии не сохранены'),
           findsOneWidget,

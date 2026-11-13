@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import 'media_catalog.dart';
-import 'media_limits.dart';
 
 class MediaPickerResult {
   const MediaPickerResult(this.entries, {this.systemPicker = false});
@@ -317,7 +316,7 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                   title: const Text('О выборе файлов'),
                   scrollable: true,
                   content: const Text(
-                    'Проверяем файлы по одному; число файлов не ограничено двадцатью. Нужны место для рабочих копий и время на проверку. JPEG — до 25 Мп и 256 МиБ; SDR MP4/H.264/AAC — до 4 ГиБ и 10 минут. Кодеки и содержимое проверим перед запуском. Просмотр открывается в приложении Android без изменения выбора. Скрываем только файлы, чьи байты совпали с успешной историей; проверка больших файлов занимает время.',
+                    'Файлы проверяются по очереди. Для рабочих копий нужно свободное место; для фото — память на декодирование. Поддерживаются JPEG и SDR MP4/H.264/AAC. Размер и длительность не ограничены фиксированными порогами; кодек и ресурсы устройства проверяются перед обработкой. Просмотр открывается в приложении Android без изменения выбора. Скрываем только файлы, чьи байты совпали с успешной историей; проверка больших файлов занимает время.',
                   ),
                   actions: [
                     TextButton(
@@ -371,7 +370,7 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                               SwitchListTile.adaptive(
                                 key: const Key('show-compressed'),
                                 contentPadding: EdgeInsets.zero,
-                                title: const Text('Показывать уже сжатые'),
+                                title: const Text('Показывать сжатые'),
                                 value: _showCompressed,
                                 onChanged: (value) =>
                                     setState(() => _showCompressed = value),
@@ -418,7 +417,7 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                                 initialValue: _sort,
                                 isExpanded: true,
                                 decoration: const InputDecoration(
-                                  labelText: 'Порядок',
+                                  labelText: 'Сортировка',
                                   border: OutlineInputBorder(),
                                 ),
                                 items: const [
@@ -577,13 +576,6 @@ class _MediaPickerPageState extends State<MediaPickerPage>
 
   Widget _mediaCard(MediaEntry entry) {
     final chosen = _selected.containsKey(entry.uri);
-    final unavailable = (entry.bytes ?? 0) > maxMediaBytes
-        ? 'Больше 4 ГиБ'
-        : entry.mime == 'image/jpeg' && (entry.bytes ?? 0) > mediaOutputReserve
-        ? 'JPEG больше 256 МиБ'
-        : (entry.durationMs ?? 0) > 600000
-        ? 'Длиннее 10 минут'
-        : null;
     final history =
         _verifiedHistory[entry.uri] ?? historyForMedia(entry, widget.history);
     final verified = _verifiedHistory.containsKey(entry.uri);
@@ -608,9 +600,7 @@ class _MediaPickerPageState extends State<MediaPickerPage>
           InkWell(
             excludeFromSemantics: true,
             canRequestFocus: false,
-            onTap: _resolving || _leaving || (unavailable != null && !chosen)
-                ? null
-                : () => _toggle(entry),
+            onTap: _resolving || _leaving ? null : () => _toggle(entry),
             onLongPress: _resolving || _leaving ? null : () => _preview(entry),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -637,10 +627,7 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                           child: Checkbox(
                             value: chosen,
                             semanticLabel: 'Выбрать ${entry.name}',
-                            onChanged:
-                                _resolving ||
-                                    _leaving ||
-                                    (unavailable != null && !chosen)
+                            onChanged: _resolving || _leaving
                                 ? null
                                 : (_) => _toggle(entry),
                           ),
@@ -683,7 +670,6 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                               ? 'Ранее созданная копия'
                               : 'Исходник уже сжимали',
                         ),
-                      if (unavailable != null) Text(unavailable),
                     ],
                   ),
                 ),

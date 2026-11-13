@@ -44,6 +44,9 @@ class SmartCompressorApp extends StatelessWidget {
     return ThemeData(
       colorScheme: colors,
       scaffoldBackgroundColor: colors.surface,
+      dialogTheme: const DialogThemeData(
+        insetPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      ),
     );
   }
 
@@ -262,23 +265,7 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                         if (_section == 1)
                           _summary(context, items)
                         else ...[
-                          Text(
-                            'Сжать фото и видео',
-                            style: Theme.of(context).textTheme.headlineSmall,
-                          ),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'Выберите файлы, проверьте параметры и начните. '
-                            'Оригиналы останутся на месте.',
-                          ),
-                          if (allItems.any((item) => !isSelectionItem(item)))
-                            TextButton.icon(
-                              onPressed: () => setState(() => _section = 1),
-                              icon: const Icon(Icons.view_list_outlined),
-                              label: const Text(
-                                'Перейти к заданиям и результатам',
-                              ),
-                            ),
+                          const Text('Оригиналы останутся на месте.'),
                         ],
                         if (!settings.ready || settings.error != null) ...[
                           const SizedBox(height: 8),
@@ -306,7 +293,7 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                                 key: const Key('pick-media'),
                                 onPressed: jobs.busy ? null : _pickMedia,
                                 icon: const Icon(Icons.add),
-                                label: const Text('Выбрать фото и видео'),
+                                label: const Text('Выбрать файлы'),
                               ),
                             if (_section == 1)
                               TextButton.icon(
@@ -370,7 +357,7 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                                 ? 'Открываем хранилище или ждём выбора файлов'
                                 : _section == 1
                                 ? 'Пока нет заданий. Выберите файлы в разделе «Сжать».'
-                                : 'JPEG и MP4 с видео H.264. Результат сохраняется отдельной копией.',
+                                : 'JPEG · MP4/H.264',
                           ),
                         ],
                         if (ready.isNotEmpty) ...[
@@ -470,15 +457,12 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
   Widget _computers(BuildContext context) => ListView(
     padding: const EdgeInsets.all(24),
     children: [
-      Text('Компьютеры', style: Theme.of(context).textTheme.headlineSmall),
-      const SizedBox(height: 12),
       Text(
         jobs.pendingComputer != null
             ? 'Сопряжение не завершено. Сверьте подключение со спутником.'
             : jobs.computer != null
             ? 'Компьютер сохранён. Перед передачей проверим связь и доверие.'
-            : 'Для сжатия на ПК включите приём в спутнике Windows '
-                  'и скопируйте одноразовое приглашение.',
+            : 'Включите приём в спутнике Windows.',
       ),
       const SizedBox(height: 16),
       Align(
@@ -493,8 +477,6 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
           ),
         ),
       ),
-      const SizedBox(height: 16),
-      const Text('Можно сжимать на телефоне без подключения к компьютеру.'),
       if (jobs.error case final error?)
         Semantics(liveRegion: true, child: Text(error)),
     ],
@@ -673,7 +655,7 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
             LocalPhase.failed =>
               item.needsSourceSelection
                   ? 'Нужно выбрать исходник'
-                  : 'Требуется действие',
+                  : 'Не удалось завершить',
             LocalPhase.cancelled => 'Отменено',
           };
     final showResult =
@@ -1386,7 +1368,7 @@ Future<String?> showCompanionInvitation(BuildContext context) {
     context: context,
     builder: (context) => AlertDialog(
       scrollable: true,
-      title: const Text('Подключить компьютер'),
+      title: const Text('Новый компьютер'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,

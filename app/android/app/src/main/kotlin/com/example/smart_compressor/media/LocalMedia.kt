@@ -93,12 +93,6 @@ internal class LocalMedia(
         }
         val trashSource = if (expectedDigest == null) OriginalTrash.sourceUri(context, uri, kind) else null
         val knownBytes = selection["bytes"] as? Long
-        if (knownBytes != null && knownBytes > MediaValidation.MAX_BYTES) {
-            throw MediaProblem("file_limit", "Файл больше 4 ГиБ")
-        }
-        if (selection["mime"] == "image/jpeg" && knownBytes != null && knownBytes > MediaValidation.MAX_PHOTO_BYTES) {
-            throw MediaProblem("file_limit", "JPEG больше 256 МиБ; предел декодирования — 25 Мп")
-        }
         requireSpace(knownBytes?.coerceAtLeast(0) ?: 0)
         val digest = MessageDigest.getInstance("SHA-256")
         try {
@@ -814,7 +808,8 @@ internal class LocalMedia(
     private fun availableWorkspaceBytes() = StatFs(context.filesDir.path).availableBytes
 
     private fun requireSpace(required: Long) {
-        if (availableWorkspaceBytes() < required + WORKSPACE_RESERVE_BYTES) {
+        val available = availableWorkspaceBytes()
+        if (required < 0 || required > available || WORKSPACE_RESERVE_BYTES > available - required) {
             throw MediaProblem("no_space", "Недостаточно свободного места для рабочей копии")
         }
     }
@@ -852,7 +847,6 @@ internal class LocalMedia(
             val size = if (document) readSource { source.read(buffer) } else source.read(buffer)
             if (size == -1) break
             total += size
-            if (total > MediaValidation.MAX_BYTES) throw MediaProblem("file_limit", "Файл больше 4 ГиБ")
             if (sink != null && total % (8L * 1024 * 1024) < size) requireSpace(0)
             sink?.write(buffer, 0, size)
             digest.update(buffer, 0, size)
