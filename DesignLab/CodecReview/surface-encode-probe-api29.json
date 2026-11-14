@@ -1,0 +1,35 @@
+{
+  "results": [
+    {
+      "codec": "OMX.google.h264.encoder",
+      "width": 1280,
+      "height": 720,
+      "format": "{max-bitrate=8000000, csd-1=java.nio.HeapByteBuffer[pos=0 lim=10 cap=10], color-transfer=3, mime=video/avc, width=1280, bitrate=8000000, color-range=2, frame-rate=24, color-standard=1, height=720, csd-0=java.nio.HeapByteBuffer[pos=0 lim=18 cap=18]}",
+      "eos": true,
+      "success": true,
+      "path": "/data/local/tmp/sc-actual-1280x720.mp4",
+      "queuedFrames": 5,
+      "encodedBuffers": 5
+    },
+    {
+      "codec": "OMX.google.h264.encoder",
+      "width": 3840,
+      "height": 1714,
+      "success": false,
+      "errorClass": "java.lang.IllegalStateException",
+      "error": "null",
+      "queuedFrames": 1,
+      "encodedBuffers": 0
+    },
+    {
+      "codec": "OMX.google.h264.encoder",
+      "width": 3840,
+      "height": 2160,
+      "success": false,
+      "errorClass": "java.lang.IllegalStateException",
+      "error": "null",
+      "queuedFrames": 1,
+      "encodedBuffers": 0
+    }
+  ]
+}

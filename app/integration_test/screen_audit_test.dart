@@ -257,6 +257,43 @@ void main() {
               }),
             ),
           );
+          final hevc = LocalItem({
+            ...item,
+            'mime': 'video/mp4',
+            'name': 'Телефон_HEVC_пример.mp4',
+            'width': 1920,
+            'height': 1080,
+            'hasAudio': true,
+            'sourceMedia': {
+              'schema': 1,
+              'mime': 'video/mp4',
+              'width': 1920,
+              'height': 1080,
+              'encodedWidth': 1920,
+              'encodedHeight': 1080,
+              'rotation': 0,
+              'durationMs': 3000,
+              'frameCount': 90,
+              'hasAudio': true,
+              'hasDate': false,
+              'hasLocation': false,
+              'videoCodec': 'video/hevc',
+              'audioCodec': 'audio/mpeg',
+              'bitDepth': 8,
+              'colorSpace': 'bt709',
+              'colorRange': 'limited',
+              'colorTransfer': 'sdr',
+            },
+          });
+          await dialog(
+            'launch-hevc-review',
+            (context) => showCompressionReview(
+              context,
+              items: [hevc],
+              preferences: const AppPreferences(),
+              onComputer: false,
+            ),
+          );
           await dialog(
             'destination-missing',
             (context) => showGalleryDestination(

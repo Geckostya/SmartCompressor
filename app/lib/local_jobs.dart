@@ -891,6 +891,8 @@ class LocalJobs extends ChangeNotifier {
                     : 'quality',
                 hasAudio: item.hasAudio,
                 bytes: item.sourceBytes,
+                videoCodec: item.sourceMedia?.text('videoCodec'),
+                audioCodec: item.sourceMedia?.text('audioCodec'),
               );
             } on CompanionError catch (failure) {
               throw StateError('${item.name}\n${_remoteMessage(failure)}');

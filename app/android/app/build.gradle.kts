@@ -49,6 +49,7 @@ flutter {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.exifinterface:exifinterface:1.4.1")
     val media3 = "1.4.1"
     implementation("androidx.media3:media3-transformer:$media3")

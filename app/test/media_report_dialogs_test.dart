@@ -39,6 +39,67 @@ void main() {
       'colorTagsConflict': true,
     },
   });
+  testWidgets('HEVC and MP3 conversion is explicit before Start at 200%', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final hevc = LocalItem({
+      ...video.data,
+      'sourceMedia': {
+        ...(video.data['sourceMedia'] as Map).cast<String, Object?>(),
+        'videoCodec': 'video/hevc',
+        'audioCodec': 'audio/mpeg',
+        'bitDepth': 8,
+        'colorTagsConflict': false,
+      },
+    });
+    Future<bool>? decision;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SmartCompressorApp.theme,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              key: const Key('review-hevc'),
+              onPressed: () => decision = showCompressionReview(
+                context,
+                items: [hevc],
+                preferences: const AppPreferences(),
+                onComputer: false,
+              ),
+              child: const Text('Сводка'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('review-hevc')));
+    await tester.pumpAndSettle();
+    for (final label in ['HEVC/H.265 → H.264', 'MP3 → AAC, звук с потерями']) {
+      final row = find.textContaining(label);
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      expect(row, findsOneWidget);
+      expect(tester.getRect(row).top, greaterThanOrEqualTo(0));
+      expect(tester.getRect(row).bottom, lessThanOrEqualTo(568));
+    }
+    expect(
+      find.byKey(const Key('confirm-launch')).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Назад'));
+    await tester.pumpAndSettle();
+    expect(await decision, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final variant in [
     (size: const Size(320, 568), scale: 2.0),
     (size: const Size(360, 800), scale: 1.0),
@@ -91,7 +152,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Параметр JPEG: 65/100, с потерями'), findsOneWidget);
         expect(
-          find.textContaining('У MP4 и H.264 разные параметры цвета.'),
+          find.textContaining('У MP4 и видеопотока разные параметры цвета.'),
           findsOneWidget,
         );
         final back = find.text('Назад');

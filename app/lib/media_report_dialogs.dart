@@ -22,6 +22,8 @@ List<MediaProperty> plannedProperties(
     (label: 'Исполнитель', value: onComputer ? 'Компьютер' : 'Телефон'),
     (label: 'Профиль', value: compact ? 'Меньший файл' : 'Качество'),
     (label: 'Копия', value: photo ? 'JPEG' : 'MP4 · H.264'),
+    if (!photo && source?.text('videoCodec') == 'video/hevc')
+      (label: 'Исходное видео', value: 'HEVC/H.265 → H.264'),
     (
       label: 'Размер отображения',
       value: item.width == null || item.height == null
@@ -57,6 +59,8 @@ List<MediaProperty> plannedProperties(
             ? 'неизвестно; проверим перед обработкой'
             : !hasAudio
             ? 'без звука'
+            : source?.text('audioCodec') == 'audio/mpeg'
+            ? 'MP3 → AAC, звук с потерями; прежние каналы и частота'
             : onComputer
             ? 'AAC, прежние каналы/Гц; цель 96 кбит/с моно или 128 кбит/с стерео'
             : 'AAC, прежние каналы и частота; копирование или кодирование определит система',
@@ -64,7 +68,7 @@ List<MediaProperty> plannedProperties(
       if (source?.flag('colorTagsConflict') == true)
         (
           label: 'Различающиеся цветовые теги',
-          value: 'У MP4 и H.264 разные параметры цвета. Проверим копию по параметрам Android. Сравните изображение перед удалением исходника.',
+          value: 'У MP4 и видеопотока разные параметры цвета. Проверим копию по параметрам Android. Сравните изображение перед удалением исходника.',
         ),
       (
         label: 'Метаданные MP4',

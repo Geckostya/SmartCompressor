@@ -36,13 +36,20 @@ void main() {
       'quotaAvailable': 512,
     };
 
-    void check(Map<String, dynamic> changes, {bool hasAudio = true}) {
+    void check(
+      Map<String, dynamic> changes, {
+      bool hasAudio = true,
+      String? videoCodec,
+      String? audioCodec,
+    }) {
       CompanionClient.checkInput(
         {...supported, ...changes},
         mime: 'video/mp4',
         profile: 'quality',
         hasAudio: hasAudio,
         bytes: 100,
+        videoCodec: videoCodec,
+        audioCodec: audioCodec,
       );
     }
 
@@ -65,6 +72,50 @@ void main() {
       expect(() => check({'aac': false}), error('codec_unavailable'));
       check({'aac': false}, hasAudio: false);
       check({'aac': null}); // Legacy v1 advertised AAC as part of MP4.
+    });
+
+    test('HEVC needs explicit input codec support before transfer', () {
+      expect(
+        () => check({}, videoCodec: 'video/hevc'),
+        error('codec_unavailable'),
+      );
+      expect(
+        () => check({
+          'inputVideoCodecs': ['video/avc'],
+        }, videoCodec: 'video/hevc'),
+        error('codec_unavailable'),
+      );
+      check({
+        'inputVideoCodecs': ['video/avc', 'video/hevc'],
+      }, videoCodec: 'video/hevc');
+      check({}, videoCodec: 'video/avc');
+      expect(
+        () => check({'inputVideoCodecs': 'video/hevc'}),
+        error('invalid_response'),
+      );
+      expect(
+        () => check({
+          'inputVideoCodecs': [42],
+        }),
+        error('invalid_response'),
+      );
+    });
+
+    test('MP3 audio needs explicit support and is never treated as AAC', () {
+      expect(
+        () => check({}, audioCodec: 'audio/mpeg'),
+        error('codec_unavailable'),
+      );
+      check({
+        'inputAudioCodecs': ['audio/mp4a-latm', 'audio/mpeg'],
+      }, audioCodec: 'audio/mpeg');
+      check({}, audioCodec: 'audio/mp4a-latm');
+      expect(
+        () => check({
+          'inputAudioCodecs': [false],
+        }),
+        error('invalid_response'),
+      );
     });
 
     test(

@@ -323,7 +323,7 @@ class MainActivity : FlutterActivity() {
                 }
                 when {
                     full -> reply.error("no_space", "На телефоне мало места. Освободите место и повторите.", null)
-                    e is MediaProblem -> reply.error(e.code, e.message, null)
+                    e is MediaProblem -> reply.error(e.code, e.message, e.details)
                     e is CompressionCancelledException -> reply.error("cancelled", "Операция отменена", null)
                     e is SecurityException -> reply.error("access", "Доступ к файлу потерян", null)
                     e is IOException -> reply.error("io", "Не удалось прочитать или записать файл", null)

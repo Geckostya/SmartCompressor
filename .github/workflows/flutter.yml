@@ -60,6 +60,11 @@ jobs:
         working-directory: app
         run: flutter build windows --release
 
+      - name: Android media policy unit tests
+        if: matrix.target == 'android'
+        working-directory: app/android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
       - name: Test preview and evidence validation
         run: python -m unittest discover -s app/tool -p "test_*.py" -v
       - name: Package installable preview

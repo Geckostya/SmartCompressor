@@ -1200,6 +1200,8 @@ final class CompanionServer {
         'profiles': ['quality', 'compact'],
         'photoMetadata': ['strip'],
         'aac': codecs['aac'] == true,
+        'inputVideoCodecs': [if (codecs['h264'] == true) 'video/avc'],
+        'inputAudioCodecs': [if (codecs['aac'] == true) 'audio/mp4a-latm'],
         'maxBytes': companionMaxFileBytes,
         'outputReserveBytes': mediaOutputReserve,
         'available': space['available'],

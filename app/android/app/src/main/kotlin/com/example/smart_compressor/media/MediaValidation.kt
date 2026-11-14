@@ -14,7 +14,9 @@ import java.io.EOFException
 import java.io.File
 import kotlin.math.abs
 
-internal class MediaProblem(val code: String, message: String) : Exception(message)
+internal class MediaProblem(
+    val code: String, message: String, val details: Map<String, Any?>? = null,
+) : Exception(message)
 
 internal data class VideoColor(val standard: Int, val space: Int, val range: Int, val transfer: Int) {
     // Unspecified fields are not a contradiction; known tags must agree.
@@ -73,6 +75,9 @@ internal data class MediaDetails(
     val videoDataBitrateBps: Int? = null,
     val audioDataBitrateBps: Int? = null,
     val videoBitstreamColor: VideoColor? = null,
+    val videoCodec: String? = null,
+    val audioCodec: String? = null,
+    val bitDepth: Int? = null,
 ) {
     val hasConsistentVideoColor: Boolean
         get() = videoColor?.let { declared ->
@@ -87,6 +92,7 @@ internal data class MediaDetails(
 
     fun report(): Map<String, Any?> = mapOf(
         "schema" to 1, "mime" to mime,
+        "videoCodec" to videoCodec, "audioCodec" to audioCodec, "bitDepth" to bitDepth,
         "width" to displayWidth, "height" to displayHeight,
         "encodedWidth" to width, "encodedHeight" to height,
         "rotation" to rotation.takeIf { mime == "video/mp4" },
@@ -156,11 +162,15 @@ internal object MediaValidation {
             }
             String(header, 4, 4, Charsets.US_ASCII) == "ftyp" &&
                 String(header, 8, 4, Charsets.US_ASCII) != "qt  " -> video(file, decodeSamples, countFrames, checkAudioTiming, report)
-            else -> unsupported("Файл повреждён или имеет формат вне JPEG и SDR MP4 с H.264")
+            else -> unsupported("Файл повреждён или имеет формат вне JPEG и SDR MP4 с H.264/HEVC")
         }
     }
 
     fun compare(source: MediaDetails, result: MediaDetails, keepPhotoMetadata: Boolean) {
+        if (result.mime == "video/mp4" &&
+            (result.videoCodec != MediaFormat.MIMETYPE_VIDEO_AVC ||
+                (result.hasAudio && result.audioCodec != MediaFormat.MIMETYPE_AUDIO_AAC))
+        ) unsupported("Готовая копия должна содержать H.264 и AAC при наличии звука")
         if (source.mime != result.mime ||
             source.displayWidth != result.displayWidth ||
             source.displayHeight != result.displayHeight ||
@@ -341,37 +351,96 @@ internal object MediaValidation {
         val retriever = MediaMetadataRetriever()
         try {
             extractor.setDataSource(file.path)
+            val containerTracks = Mp4Tracks.count(file)
             var video: MediaFormat? = null
             var videoIndex = -1
             var audio: AudioDetails? = null
             var audioIndex = -1
+            var audioCodec: String? = null
+            val tracks = (0 until minOf(extractor.trackCount, 16)).map { index ->
+                val track = extractor.getTrackFormat(index)
+                mapOf(
+                    "index" to index, "mime" to track.getString(MediaFormat.KEY_MIME),
+                    "width" to track.number(MediaFormat.KEY_WIDTH).takeIf { it > 0 },
+                    "height" to track.number(MediaFormat.KEY_HEIGHT).takeIf { it > 0 },
+                    "channels" to track.number(MediaFormat.KEY_CHANNEL_COUNT).takeIf { it > 0 },
+                    "sampleRate" to track.number(MediaFormat.KEY_SAMPLE_RATE).takeIf { it > 0 },
+                )
+            }
+            var videoDiagnostics: Map<String, Any?> = emptyMap()
+            val trackSummary = tracks.joinToString("; ") { track ->
+                val label = when (val mime = track["mime"]) {
+                    MediaFormat.MIMETYPE_VIDEO_AVC -> "H.264"
+                    MediaFormat.MIMETYPE_VIDEO_HEVC -> "HEVC/H.265"
+                    MediaFormat.MIMETYPE_AUDIO_AAC -> "AAC"
+                    MediaFormat.MIMETYPE_AUDIO_MPEG -> "MP3"
+                    else -> mime ?: "кодек неизвестен"
+                }
+                "${(track["index"] as Int) + 1}: $label"
+            }
+            fun rejectTrack(reason: String): Nothing = throw MediaProblem(
+                "unsupported_media", "$reason\nДорожки Android: $trackSummary",
+                mapOf("trackCount" to containerTracks, "extractorTrackCount" to extractor.trackCount, "tracks" to tracks) + videoDiagnostics,
+            )
+            if (containerTracks != extractor.trackCount || containerTracks > 2) rejectTrack(
+                "В MP4 $containerTracks дорожек, Android распознал ${extractor.trackCount}. Эта версия сохраняет одно видео и один звук; субтитры и дополнительные дорожки не удаляются молча.",
+            )
             repeat(extractor.trackCount) { index ->
                 val track = extractor.getTrackFormat(index)
-                when (track.getString(MediaFormat.KEY_MIME)) {
-                    MediaFormat.MIMETYPE_VIDEO_AVC -> {
-                        if (video != null) unsupported("В MP4 несколько видеодорожек")
+                val trackMime = track.getString(MediaFormat.KEY_MIME)
+                when (trackMime) {
+                    MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_HEVC -> {
+                        if (video != null) rejectTrack("В MP4 несколько видеодорожек. Эта версия не умеет сохранить их все.")
                         video = track
                         videoIndex = index
                     }
-                    MediaFormat.MIMETYPE_AUDIO_AAC -> {
+                    MediaFormat.MIMETYPE_AUDIO_AAC, MediaFormat.MIMETYPE_AUDIO_MPEG -> {
                         val channels = track.number(MediaFormat.KEY_CHANNEL_COUNT)
                         val sampleRate = track.number(MediaFormat.KEY_SAMPLE_RATE)
                         if (audio != null || channels !in 1..2 || sampleRate <= 0) {
-                            unsupported("Поддерживается одна дорожка AAC, моно или стерео")
+                            rejectTrack("Звук $trackMime: каналов $channels, частота $sampleRate Гц. Поддерживается одна дорожка, моно или стерео; звук не отключается и не сводится молча.")
                         }
                         audio = AudioDetails(channels, sampleRate, bitrateBps = track.number(MediaFormat.KEY_BIT_RATE).takeIf { it > 0 })
                         audioIndex = index
+                        audioCodec = trackMime
                     }
-                    else -> unsupported("В MP4 есть неподдерживаемая дорожка")
+                    else -> rejectTrack("Дорожка ${index + 1}: ${trackMime ?: "кодек не определён"}. Она пока не поддерживается и не будет удалена из копии молча.")
                 }
             }
-            val format = video ?: bad("В MP4 отсутствует видео H.264")
-            val sps = format.avcSps()
-            val color = format.videoColor(sps)
-            if (color.transfer == MediaFormat.COLOR_TRANSFER_ST2084 ||
-                color.transfer == MediaFormat.COLOR_TRANSFER_HLG ||
-                color.space == C.COLOR_SPACE_BT2020
-            ) unsupported("Видео HDR и BT.2020 пока не поддерживаются")
+            val format = video ?: bad("В MP4 отсутствует видео H.264 или HEVC")
+            val videoCodec = format.getString(MediaFormat.KEY_MIME)!!
+            val sps = if (videoCodec == MediaFormat.MIMETYPE_VIDEO_AVC) format.avcSps() else null
+            val hevc = if (videoCodec == MediaFormat.MIMETYPE_VIDEO_HEVC) format.hevcSps() else null
+            val bitstreamColor = sps?.let { VideoColor(0, it.colorSpace, it.colorRange, it.colorTransfer) }
+                ?: hevc?.let { VideoColor(0, it.colorSpace, it.colorRange, it.colorTransfer) }
+            val bitDepth = (sps?.bitDepthLumaMinus8 ?: hevc?.bitDepthLumaMinus8)?.plus(8)
+            val color = format.videoColor(bitstreamColor, videoCodec == MediaFormat.MIMETYPE_VIDEO_HEVC)
+            val rawStandard = format.number(MediaFormat.KEY_COLOR_STANDARD)
+            videoDiagnostics = mapOf(
+                "videoCodec" to videoCodec, "bitDepth" to bitDepth,
+                "platformColorStandard" to rawStandard,
+                "platformColorTransfer" to format.number(MediaFormat.KEY_COLOR_TRANSFER),
+                "bitstreamColorSpace" to bitstreamColor?.space,
+                "bitstreamColorTransfer" to bitstreamColor?.transfer,
+            )
+            fun isHdr(value: VideoColor?) = value != null &&
+                (value.transfer == C.COLOR_TRANSFER_ST2084 || value.transfer == C.COLOR_TRANSFER_HLG || value.space == C.COLOR_SPACE_BT2020)
+            if (isHdr(color) || isHdr(bitstreamColor)) rejectTrack("Видео HDR/BT.2020. Для него нужен отдельный режим сохранения HDR или явный выбор HDR→SDR; эта версия не меняет цветовой диапазон молча.")
+            if (bitDepth != null && bitDepth != 8) rejectTrack(
+                "Видео $bitDepth-битное. Копия H.264 здесь 8-битная; снижение глубины цвета требует отдельного выбора и пока не выполняется.",
+            )
+            if (videoCodec == MediaFormat.MIMETYPE_VIDEO_HEVC && rawStandard !in setOf(0, MediaFormat.COLOR_STANDARD_BT709, MediaFormat.COLOR_STANDARD_BT601_PAL,
+                    MediaFormat.COLOR_STANDARD_BT601_NTSC, MediaFormat.COLOR_STANDARD_BT2020)) {
+                rejectTrack("Android сообщил неизвестный цветовой стандарт ($rawStandard). Цвет не подтверждён; подмена другим стандартом не выполняется.")
+            }
+            if (hevc != null && (hevc.chromaFormatIdc != 1 || hevc.bitDepthChromaMinus8 != 0)) {
+                rejectTrack("Профиль HEVC имеет неподдерживаемый цветовой формат. Эта версия принимает SDR 8-бит 4:2:0 и не меняет его молча.")
+            }
+            if (hevc != null && (bitstreamColor == null || bitstreamColor.space !in setOf(C.COLOR_SPACE_BT709, C.COLOR_SPACE_BT601) ||
+                    bitstreamColor.transfer != C.COLOR_TRANSFER_SDR ||
+                    bitstreamColor.range !in setOf(C.COLOR_RANGE_FULL, C.COLOR_RANGE_LIMITED))) {
+                rejectTrack("В HEVC не подтверждены параметры SDR-цвета. Неизвестный или широкий цветовой профиль не заменяется на BT.709 молча.")
+            }
             val width = format.number(MediaFormat.KEY_WIDTH)
             val height = format.number(MediaFormat.KEY_HEIGHT)
             if (width <= 0 || height <= 0) bad("Не удалось определить размеры видео")
@@ -386,7 +455,7 @@ internal object MediaValidation {
                 for (position in listOf(0L, duration / 2, duration * 9 / 10).distinct()) {
                     val frame = retriever.getScaledFrameAtTime(
                         position * 1000, MediaMetadataRetriever.OPTION_CLOSEST, 128, 128,
-                    ) ?: bad("Не удалось декодировать контрольный кадр")
+                    ) ?: rejectTrack("Android не смог декодировать контрольный кадр $videoCodec. Копия не создана.")
                     frame.recycle()
                 }
             }
@@ -406,8 +475,9 @@ internal object MediaValidation {
             val audioDataRate = if (measure && audioIndex >= 0) averageTrackBitrate(file, audioIndex, trackDuration(audioIndex)) else null
             return MediaDetails(
                 "video/mp4", width, height, rotation, duration, checkedAudio, frameCount = frames.takeIf { countFrames },
-                pixelAspect = format.videoPixelAspect(sps), videoColor = color,
-                videoBitstreamColor = sps?.let { VideoColor(0, it.colorSpace, it.colorRange, it.colorTransfer) },
+                pixelAspect = format.videoPixelAspect(sps?.pixelWidthHeightRatio ?: hevc?.pixelWidthHeightRatio ?: 1f), videoColor = color,
+                videoBitstreamColor = bitstreamColor, videoCodec = videoCodec,
+                audioCodec = audioCodec, bitDepth = bitDepth,
                 reportedFrameCount = frames,
                 videoDataBitrateBps = videoDataRate, audioDataBitrateBps = audioDataRate,
                 nominalFrameRate = (runCatching { format.getFloat(MediaFormat.KEY_FRAME_RATE).toDouble() }
@@ -423,22 +493,28 @@ internal object MediaValidation {
         }
     }
 
-    private fun MediaFormat.videoColor(sps: NalUnitUtil.SpsData?): VideoColor {
-        val standard = number(MediaFormat.KEY_COLOR_STANDARD)
+    private fun MediaFormat.videoColor(bitstream: VideoColor?, hevc: Boolean): VideoColor {
+        // Android can expose private/extended standards. They are not Media3
+        // ColorSpace values and must never be fed into its GL output config.
+        val raw = number(MediaFormat.KEY_COLOR_STANDARD)
+        val standard = if (!hevc) raw else raw.takeIf {
+            it in setOf(MediaFormat.COLOR_STANDARD_BT709, MediaFormat.COLOR_STANDARD_BT601_PAL,
+                MediaFormat.COLOR_STANDARD_BT601_NTSC, MediaFormat.COLOR_STANDARD_BT2020)
+        } ?: 0
         val space = when (standard) {
             MediaFormat.COLOR_STANDARD_BT601_NTSC, MediaFormat.COLOR_STANDARD_BT601_PAL -> C.COLOR_SPACE_BT601
-            0 -> sps?.colorSpace ?: Format.NO_VALUE
+            0 -> bitstream?.space ?: Format.NO_VALUE
             else -> standard
         }
-        val range = number(MediaFormat.KEY_COLOR_RANGE).takeIf { it > 0 } ?: sps?.colorRange ?: Format.NO_VALUE
-        val transfer = number(MediaFormat.KEY_COLOR_TRANSFER).takeIf { it > 0 } ?: sps?.colorTransfer ?: Format.NO_VALUE
+        val range = number(MediaFormat.KEY_COLOR_RANGE).takeIf { it > 0 } ?: bitstream?.range ?: Format.NO_VALUE
+        val transfer = number(MediaFormat.KEY_COLOR_TRANSFER).takeIf { it > 0 } ?: bitstream?.transfer ?: Format.NO_VALUE
         return VideoColor(standard, space, range, transfer)
     }
 
-    private fun MediaFormat.videoPixelAspect(sps: NalUnitUtil.SpsData?): Float {
+    private fun MediaFormat.videoPixelAspect(bitstreamAspect: Float): Float {
         val width = number("sar-width")
         val height = number("sar-height")
-        return if (width > 0 && height > 0) width.toFloat() / height else sps?.pixelWidthHeightRatio ?: 1f
+        return if (width > 0 && height > 0) width.toFloat() / height else bitstreamAspect
     }
 
     // Some MP4s describe the aspect ratio and color only in the AVC sequence parameter set.
@@ -453,17 +529,46 @@ internal object MediaValidation {
             .getOrElse { bad("Не удалось прочитать параметры H.264") }
     }
 
+    private fun MediaFormat.hevcSps(): NalUnitUtil.H265SpsData {
+        val csd = getByteBuffer("csd-0")?.duplicate()
+            ?: bad("Не удалось прочитать параметры HEVC; глубина и цвет не подтверждены")
+        val bytes = ByteArray(csd.remaining()).also { csd.get(it) }
+        // Android exposes HEVC VPS/SPS/PPS together as Annex-B csd-0.
+        // Accept both three- and four-byte start codes, not an assumed offset.
+        fun start(from: Int): Pair<Int, Int>? {
+            for (index in from until bytes.size - 2) {
+                if (bytes[index] != 0.toByte() || bytes[index + 1] != 0.toByte()) continue
+                if (bytes[index + 2] == 1.toByte()) return index to index + 3
+                if (index + 3 < bytes.size && bytes[index + 2] == 0.toByte() && bytes[index + 3] == 1.toByte()) {
+                    return index to index + 4
+                }
+            }
+            return null
+        }
+        var current = start(0)
+        while (current != null) {
+            val offset = current.second
+            val next = start(offset + 2)
+            if (offset + 1 < bytes.size && ((bytes[offset].toInt() and 0xff) ushr 1) and 0x3f == 33) {
+                return runCatching { NalUnitUtil.parseH265SpsNalUnit(bytes, offset, next?.first ?: bytes.size) }
+                    .getOrElse { bad("Не удалось прочитать SPS HEVC; глубина и цвет не подтверждены") }
+            }
+            current = next
+        }
+        bad("В параметрах HEVC отсутствует SPS; глубина и цвет не подтверждены")
+    }
+
     private fun audioTiming(extractor: MediaExtractor, index: Int): AudioTiming {
         extractor.selectTrack(index)
         try {
-            if (extractor.sampleTrackIndex != index) bad("Дорожка AAC не содержит сэмплов")
+            if (extractor.sampleTrackIndex != index) bad("Звуковая дорожка не содержит сэмплов")
             val first = extractor.sampleTime
             var last = first
             val gaps = mutableListOf<LongRange>()
-            if (first < -AUDIO_TIMING_TOLERANCE_US) bad("Некорректное начало дорожки AAC")
+            if (first < -AUDIO_TIMING_TOLERANCE_US) bad("Некорректное начало звуковой дорожки")
             while (extractor.advance()) {
                 val time = extractor.sampleTime
-                if (time < last) bad("Некорректные отметки времени AAC")
+                if (time < last) bad("Некорректные отметки времени звука")
                 if (time - last > AUDIO_TIMING_TOLERANCE_US) gaps.add(last..time)
                 last = time
             }

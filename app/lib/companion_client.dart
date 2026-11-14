@@ -190,6 +190,8 @@ final class CompanionClient {
     required String profile,
     required bool hasAudio,
     required int? bytes,
+    String? videoCodec,
+    String? audioCodec,
   }) {
     final media = capabilities['media'];
     final profiles = capabilities['profiles'];
@@ -200,6 +202,9 @@ final class CompanionClient {
     final quota = capabilities['quotaAvailable'];
     final aac = capabilities['aac'];
     final outputReserve = capabilities['outputReserveBytes'];
+    final videoCodecs = capabilities['inputVideoCodecs'] ?? const ['video/avc'];
+    final audioCodecs =
+        capabilities['inputAudioCodecs'] ?? const ['audio/mp4a-latm'];
     if (media is! List ||
         profiles is! List ||
         metadata is! List ||
@@ -211,6 +216,10 @@ final class CompanionClient {
         reserve < 0 ||
         (quota != null && (quota is! int || quota < 0)) ||
         (aac != null && aac is! bool) ||
+        videoCodecs is! List ||
+        videoCodecs.any((value) => value is! String) ||
+        audioCodecs is! List ||
+        audioCodecs.any((value) => value is! String) ||
         (outputReserve != null &&
             (outputReserve is! int ||
                 outputReserve < 1 ||
@@ -218,6 +227,13 @@ final class CompanionClient {
       throw const CompanionError('invalid_response');
     }
     if (!media.contains(mime) ||
+        (mime == 'video/mp4' &&
+            hasAudio &&
+            audioCodec != null &&
+            !audioCodecs.contains(audioCodec)) ||
+        (mime == 'video/mp4' &&
+            videoCodec != null &&
+            !videoCodecs.contains(videoCodec)) ||
         (mime == 'video/mp4' && hasAudio && aac == false)) {
       throw const CompanionError('codec_unavailable');
     }

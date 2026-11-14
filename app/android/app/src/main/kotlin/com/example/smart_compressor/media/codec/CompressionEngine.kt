@@ -270,6 +270,14 @@ class CompressionEngine(
             override fun createForVideoDecoding(
                 format: Format, surface: Surface, requestSdrToneMapping: Boolean,
             ): Codec {
+                try {
+                    SdrInputPolicy.check(format.colorInfo?.colorSpace, format.colorInfo?.colorTransfer, requestSdrToneMapping)
+                } catch (blocked: HdrInputRequiresChoice) {
+                    throw ExportException.createForCodec(
+                        blocked, ExportException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                        ExportException.CodecInfo(format.sampleMimeType ?: "video", true, true, null),
+                    )
+                }
                 val decoder = decoderDelegate.createForVideoDecoding(format, surface, requestSdrToneMapping)
                 // Bound the producer to a single unconsumed Surface frame.
                 // Some platform surfaces coalesce early frames even when the
@@ -312,6 +320,14 @@ class CompressionEngine(
                     original: TransformationRequest,
                     fallback: TransformationRequest,
                 ) {
+                    // KEEP_HDR is not a guarantee: Media3 can fall back to tone
+                    // mapping. This route has no consent for that conversion.
+                    if (fallback.hdrMode != Composition.HDR_MODE_KEEP_HDR) {
+                        activeTransformer?.cancel()
+                        finishJob()
+                        if (cont.isActive) cont.resumeWithException(HdrInputRequiresChoice())
+                        return
+                    }
                     // Media3 silently downgraded what we asked for.
                     Log.w(TAG, "fallback applied: $original -> $fallback")
                 }

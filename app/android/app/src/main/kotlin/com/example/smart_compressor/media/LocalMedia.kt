@@ -24,6 +24,7 @@ import androidx.media3.transformer.EncoderUtil
 import androidx.media3.transformer.ExportException
 import com.example.smart_compressor.media.codec.CompressionConfig
 import com.example.smart_compressor.media.codec.CompressionEngine
+import com.example.smart_compressor.media.codec.HdrInputRequiresChoice
 import com.example.smart_compressor.media.codec.ImageConfig
 import com.example.smart_compressor.media.codec.ImageEngine
 import kotlinx.coroutines.Dispatchers
@@ -278,6 +279,9 @@ internal class LocalMedia(
                 verified
             }
         } catch (error: Exception) {
+            if (generateSequence<Throwable>(error) { it.cause }.take(16).any { it is HdrInputRequiresChoice }) {
+                throw MediaProblem("unsupported_media", "HDR требует отдельного режима и явного выбора потерь. Неявное HDR→SDR не выполняется; исходник сохранён.")
+            }
             // The platform muxer can lose the native errno when forwarding the failure.
             val muxerFailed = generateSequence<Throwable>(error) { it.cause }.take(16).any {
                 it is ExportException && it.errorCode == ExportException.ERROR_CODE_MUXING_FAILED

@@ -17,6 +17,45 @@ Map<String, Object?> photoFacts({int orientation = 6}) => {
 };
 
 void main() {
+  test('HEVC facts report the measured codec and never guess legacy codec', () {
+    final raw = <String, Object?>{
+      'schema': 1,
+      'mime': 'video/mp4',
+      'width': 1920,
+      'height': 1080,
+      'encodedWidth': 1920,
+      'encodedHeight': 1080,
+      'hasAudio': true,
+      'hasDate': false,
+      'hasLocation': false,
+      'videoCodec': 'video/hevc',
+      'audioCodec': 'audio/mp4a-latm',
+      'bitDepth': 8,
+    };
+    final facts = MediaFacts.fromJson(raw);
+    expect(
+      measuredProperties(
+        MediaFacts.fromJson({...raw, 'audioCodec': 'audio/mpeg'}),
+      ),
+      contains((label: 'Звук', value: 'MP3')),
+    );
+    expect(
+      measuredProperties(facts),
+      contains((label: 'Формат', value: 'MP4 · HEVC/H.265')),
+    );
+    expect(measuredProperties(facts), contains((label: 'Звук', value: 'AAC')));
+    expect(
+      measuredProperties(facts),
+      contains((label: 'Глубина цвета', value: '8 бит')),
+    );
+    expect(
+      () => MediaFacts.fromJson({...raw, 'videoCodec': 'private/path'}),
+      throwsFormatException,
+    );
+    raw.remove('videoCodec');
+    expect(MediaFacts.fromJson(raw).videoCodecLabel, 'кодек не указан');
+  });
+
   test('measured facts exclude metadata contents, paths and unknown keys', () {
     final raw = {
       ...photoFacts(),

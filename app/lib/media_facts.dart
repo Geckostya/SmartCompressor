@@ -33,6 +33,7 @@ class MediaFacts {
       'audioChannels',
       'audioSampleRate',
       'audioBitrateBps',
+      'bitDepth',
     ]) {
       final value = raw[key];
       if (value == null) continue;
@@ -76,6 +77,8 @@ class MediaFacts {
       clean['hasExtraExif'] = extra;
     }
     const labels = {
+      'videoCodec': {'video/avc', 'video/hevc'},
+      'audioCodec': {'audio/mp4a-latm', 'audio/mpeg'},
       'colorSpace': {'srgb', 'bt709', 'bt601', 'bt601-pal', 'bt601-ntsc'},
       'colorRange': {'full', 'limited'},
       'colorTransfer': {'linear', 'sdr'},
@@ -107,6 +110,11 @@ class MediaFacts {
   bool? flag(String key) => values[key] as bool?;
   String? text(String key) => values[key] as String?;
   String get mime => text('mime')!;
+  String get videoCodecLabel => switch (text('videoCodec')) {
+    'video/avc' => 'H.264',
+    'video/hevc' => 'HEVC/H.265',
+    _ => 'кодек не указан',
+  };
 }
 
 typedef MediaProperty = ({String label, String value});
@@ -138,7 +146,7 @@ List<MediaProperty> measuredProperties(MediaFacts facts) {
   String color(String key) => colors[facts.text(key)] ?? 'не указан';
   final video = facts.mime == 'video/mp4';
   return [
-    (label: 'Формат', value: video ? 'MP4 · H.264' : 'JPEG'),
+    (label: 'Формат', value: video ? 'MP4 · ${facts.videoCodecLabel}' : 'JPEG'),
     (
       label: 'Размер отображения',
       value: '${facts.integer('width')}×${facts.integer('height')}',
@@ -186,7 +194,18 @@ List<MediaProperty> measuredProperties(MediaFacts facts) {
         label: 'Общий битрейт контейнера',
         value: number('overallBitrateBps', ' бит/с'),
       ),
-      (label: 'Звук', value: facts.flag('hasAudio') == true ? 'AAC' : 'нет'),
+      (
+        label: 'Звук',
+        value: facts.flag('hasAudio') == true
+            ? switch (facts.text('audioCodec')) {
+                'audio/mp4a-latm' => 'AAC',
+                'audio/mpeg' => 'MP3',
+                _ => 'кодек не указан',
+              }
+            : 'нет',
+      ),
+      if (facts.integer('bitDepth') case final depth?)
+        (label: 'Глубина цвета', value: '$depth бит'),
       if (facts.flag('hasAudio') == true) ...[
         (label: 'Каналов звука', value: number('audioChannels')),
         (label: 'Частота звука', value: number('audioSampleRate', ' Гц')),
@@ -202,7 +221,8 @@ List<MediaProperty> measuredProperties(MediaFacts facts) {
       if (facts.flag('colorTagsConflict') == true)
         (
           label: 'Цветовые теги',
-          value: 'MP4 и H.264 различаются. Показана интерпретация Android.',
+          value:
+              'MP4 и видеопоток различаются. Показана интерпретация Android.',
         ),
       (label: 'Диапазон цвета', value: color('colorRange')),
       (label: 'Передача яркости', value: color('colorTransfer')),

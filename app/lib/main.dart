@@ -357,7 +357,7 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                                 ? 'Открываем хранилище или ждём выбора файлов'
                                 : _section == 1
                                 ? 'Пока нет заданий. Выберите файлы в разделе «Сжать».'
-                                : 'JPEG · MP4/H.264',
+                                : 'JPEG · MP4',
                           ),
                         ],
                         if (ready.isNotEmpty) ...[
