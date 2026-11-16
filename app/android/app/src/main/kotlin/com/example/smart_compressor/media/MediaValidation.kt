@@ -135,7 +135,7 @@ internal data class MediaDetails(
     fun describe() = mapOf(
         "mime" to mime, "width" to displayWidth, "height" to displayHeight,
         "durationMs" to durationMs, "hasAudio" to hasAudio,
-        "hasDate" to (jpegMetadata?.hasDate == true), "hasLocation" to (jpegMetadata?.hasLocation == true),
+        "hasDate" to (jpegMetadata?.hasDate ?: videoHasDate), "hasLocation" to (jpegMetadata?.hasLocation ?: videoHasLocation),
         "media" to report(),
     )
 }
@@ -150,6 +150,8 @@ internal object MediaValidation {
         countFrames: Boolean = false,
         checkAudioTiming: Boolean = false,
         report: Boolean = false,
+        metadataOnly: Boolean = false,
+        timings: MediaTimings? = null,
     ): MediaDetails {
         if (!file.isFile || file.length() < 12) bad("Файл пуст или повреждён")
         val header = ByteArray(12)
@@ -158,10 +160,10 @@ internal object MediaValidation {
         }
         return when {
             header[0] == 0xff.toByte() && header[1] == 0xd8.toByte() -> {
-                photo(file)
+                photo(file, metadataOnly, timings)
             }
             String(header, 4, 4, Charsets.US_ASCII) == "ftyp" &&
-                String(header, 8, 4, Charsets.US_ASCII) != "qt  " -> video(file, decodeSamples, countFrames, checkAudioTiming, report)
+                String(header, 8, 4, Charsets.US_ASCII) != "qt  " -> video(file, decodeSamples, countFrames, checkAudioTiming, report, timings)
             else -> unsupported("Файл повреждён или имеет формат вне JPEG и SDR MP4 с H.264/HEVC")
         }
     }
@@ -305,8 +307,11 @@ internal object MediaValidation {
         }
     }
 
-    private fun photo(file: File): MediaDetails {
-        requireSingleJpeg(file)
+    private fun photo(file: File, metadataOnly: Boolean, timings: MediaTimings?): MediaDetails {
+        if (!metadataOnly) {
+            if (timings == null) requireSingleJpeg(file)
+            else timings.measure("sampleWalks") { requireSingleJpeg(file) }
+        }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         val width = bounds.outWidth
@@ -315,15 +320,15 @@ internal object MediaValidation {
         if (bounds.outColorSpace?.isSrgb == false) unsupported("Поддерживается JPEG в sRGB")
         var sample = 1
         while (maxOf(width, height) / sample > 512 && sample <= Int.MAX_VALUE / 2) sample *= 2
-        val bitmap = BitmapFactory.decodeFile(
+        val bitmap = if (metadataOnly) null else BitmapFactory.decodeFile(
             file.path, BitmapFactory.Options().apply { inSampleSize = sample },
-        ) ?: bad("Не удалось декодировать JPEG")
+        ) ?: if (metadataOnly) null else bad("Не удалось декодировать JPEG")
         try {
-            if (Build.VERSION.SDK_INT >= 34 && bitmap.hasGainmap()) {
+            if (Build.VERSION.SDK_INT >= 34 && bitmap?.hasGainmap() == true) {
                 unsupported("Фото Ultra HDR пока не поддерживается")
             }
         } finally {
-            bitmap.recycle()
+            bitmap?.recycle()
         }
         val exif = ExifInterface(file.path)
         val rawOrientation = exif.getAttributeInt(
@@ -346,6 +351,7 @@ internal object MediaValidation {
 
     private fun video(
         file: File, decodeSamples: Boolean, countFrames: Boolean, checkAudioTiming: Boolean, report: Boolean,
+        timings: MediaTimings?,
     ): MediaDetails {
         val extractor = MediaExtractor()
         val retriever = MediaMetadataRetriever()
@@ -459,20 +465,23 @@ internal object MediaValidation {
                     frame.recycle()
                 }
             }
+            fun <T> walk(action: () -> T): T = timings?.measure("sampleWalks", action) ?: action()
             val checkedAudio = if (checkAudioTiming) {
-                audio?.copy(timing = audioTiming(extractor, audioIndex))
+                audio?.copy(timing = walk { audioTiming(extractor, audioIndex) })
             } else audio
-            val frames = if (countFrames || report) {
+            val frames = if (countFrames) walk { countVideoSamples(extractor, videoIndex) }
+            else if (report) {
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
                     ?.toIntOrNull()?.takeIf { it > 0 }
-                    ?: countVideoSamples(extractor, videoIndex)
+                    ?: walk { countVideoSamples(extractor, videoIndex) }
             } else null
             val measure = countFrames || report
             fun trackDuration(index: Int): Long = runCatching {
                 extractor.getTrackFormat(index).getLong(MediaFormat.KEY_DURATION)
             }.getOrDefault(duration * 1000L).takeIf { it > 0 } ?: duration * 1000L
-            val videoDataRate = if (measure) averageTrackBitrate(file, videoIndex, trackDuration(videoIndex)) else null
-            val audioDataRate = if (measure && audioIndex >= 0) averageTrackBitrate(file, audioIndex, trackDuration(audioIndex)) else null
+            val videoDataRate = if (measure) walk { averageTrackBitrate(file, videoIndex, trackDuration(videoIndex)) } else null
+            val audioDataRate = if (measure && audioIndex >= 0) walk { averageTrackBitrate(file, audioIndex, trackDuration(audioIndex)) } else null
+            val capture = runCatching { Mp4CaptureMetadata.read(file) }.getOrNull()
             return MediaDetails(
                 "video/mp4", width, height, rotation, duration, checkedAudio, frameCount = frames.takeIf { countFrames },
                 pixelAspect = format.videoPixelAspect(sps?.pixelWidthHeightRatio ?: hevc?.pixelWidthHeightRatio ?: 1f), videoColor = color,
@@ -484,8 +493,9 @@ internal object MediaValidation {
                     .getOrElse { format.number(MediaFormat.KEY_FRAME_RATE).toDouble() }).takeIf { it.isFinite() && it > 0 },
                 videoBitrateBps = format.number(MediaFormat.KEY_BIT_RATE).takeIf { it > 0 },
                 overallBitrateBps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()?.takeIf { it > 0 },
-                videoHasDate = !retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE).isNullOrBlank(),
-                videoHasLocation = !retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION).isNullOrBlank(),
+                videoHasDate = capture?.hasDate == true || retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE)
+                    ?.takeUnless { it.startsWith("19040101T000000") }?.isNotBlank() == true,
+                videoHasLocation = capture?.hasLocation == true || !retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION).isNullOrBlank(),
             )
         } finally {
             retriever.release()

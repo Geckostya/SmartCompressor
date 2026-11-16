@@ -9,6 +9,7 @@ import 'companion_client.dart'
 import 'sha256.dart';
 import 'media_limits.dart';
 import 'device_identity.dart';
+import 'live_progress.dart';
 import 'storage_failure.dart';
 import 'job_history.dart';
 import 'companion_limits.dart';
@@ -151,6 +152,33 @@ final class CompanionServer {
 
   final Directory root;
   final String worker;
+  String? _performanceStamp, _performanceProfile;
+  final _performanceClock = Stopwatch()..start();
+  final _performanceProgress = <String, Json>{};
+
+  Future<String?> _performanceIdentity() async {
+    try {
+      final executable = File(worker);
+      final stat = await executable.stat();
+      final location = await root.resolveSymbolicLinks();
+      final workerLocation = await executable.resolveSymbolicLinks();
+      final stamp =
+          '$location:$workerLocation:${stat.size}:${stat.modified.microsecondsSinceEpoch}';
+      if (_performanceStamp != stamp) {
+        final binary = await _fileDigest(executable);
+        _performanceProfile = Sha256.of(
+          utf8.encode(
+            'eta-pc-v2:$location:$workerLocation:$binary:${Platform.operatingSystemVersion}',
+          ),
+        );
+        _performanceStamp = stamp;
+      }
+      return _performanceProfile;
+    } on Object {
+      return null;
+    }
+  }
+
   final void Function()? onChange;
   final _jobs = <String, Json>{};
   final _verificationBytes = <String, int>{};
@@ -1012,6 +1040,13 @@ final class CompanionServer {
 
   Json _public(Json job) => {
     ...job,
+    if (_performanceProgress[job['id']] case final performance?)
+      'performance': {
+        ...performance,
+        'ageMs':
+            _performanceClock.elapsedMilliseconds -
+            (performance['last'] as int),
+      }..remove('last'),
     'verificationBytes': ?_verificationBytes[job['id']],
     if (job['state'] == 'queued' || job['state'] == 'encoding')
       if (_unwrittenStorageWait[job['id']] case final code?) ...{
@@ -1034,6 +1069,11 @@ final class CompanionServer {
   }
 
   Future<Json> _runJobWorker(String id, List<String> arguments) async {
+    final profile = arguments.first == 'encode'
+        ? await _performanceIdentity()
+        : null;
+    final observed = LiveProgress();
+    if (arguments.first == 'encode') _performanceProgress.remove(id);
     final process = await _startWorker(arguments);
     _encoder = process;
     try {
@@ -1044,6 +1084,26 @@ final class CompanionServer {
         onMemory: arguments.first == 'encode'
             ? (value) => _lastEncoderMemory = Map.unmodifiable(value)
             : null,
+        onProgress: arguments.first != 'encode'
+            ? null
+            : (phase, completed, elapsedMs) {
+                if (phase != 'video_encode' ||
+                    completed < 0 ||
+                    completed > 100000) {
+                  return;
+                }
+                observed.add(completed / 100000, elapsedMs);
+                final rate = observed.rate(elapsedMs);
+                _performanceProgress[id] = {
+                  'profile': ?profile,
+                  'fraction': completed / 100000,
+                  'last': _performanceClock.elapsedMilliseconds,
+                  if (rate != null) 'codecMs': 1 / rate,
+                };
+                if (_performanceProgress.length > 128) {
+                  _performanceProgress.remove(_performanceProgress.keys.first);
+                }
+              },
       );
     } finally {
       _encoder = null;
@@ -1054,6 +1114,7 @@ final class CompanionServer {
     Process process,
     Duration limit, {
     void Function(Map<String, int>)? onMemory,
+    void Function(String phase, int completed, int elapsedMs)? onProgress,
   }) async {
     final output = utf8.decoder.bind(process.stdout).join();
     final elapsed = Stopwatch()..start();
@@ -1079,6 +1140,12 @@ final class CompanionServer {
               line != previous) {
             previous = line;
             lastAdvance = elapsed.elapsed;
+            final parts = line.split(' ');
+            onProgress?.call(
+              parts[1],
+              int.parse(parts[2]),
+              elapsed.elapsedMilliseconds,
+            );
           }
         });
     // No total encode deadline: only actual byte/frame/phase advancement extends
@@ -1190,15 +1257,18 @@ final class CompanionServer {
         method == 'GET') {
       final space = await _runWorker(['space', root.path]);
       final codecs = await _runWorker(['capabilities']);
+      final performanceProfile = await _performanceIdentity();
       if (_peer != peer) throw const _Failure('unauthorized', 401);
       _send(response, {
         'version': companionProtocolVersion,
+        'performanceProfile': ?performanceProfile,
         'media': [
           if (codecs['jpeg'] == true) 'image/jpeg',
           if (codecs['h264'] == true) 'video/mp4',
         ],
         'profiles': ['quality', 'compact'],
         'photoMetadata': ['strip'],
+        'videoTargetKbps': true,
         'aac': codecs['aac'] == true,
         'inputVideoCodecs': [if (codecs['h264'] == true) 'video/avc'],
         'inputAudioCodecs': [if (codecs['aac'] == true) 'audio/mp4a-latm'],
@@ -1342,6 +1412,7 @@ final class CompanionServer {
     final hasAudio = body['hasAudio'];
     final displayName = body['displayName'];
     final modified = body['sourceModified'];
+    final targetKbps = body['videoTargetKbps'];
     if (bytes is! int ||
         bytes < 1 ||
         hash is! String ||
@@ -1355,6 +1426,11 @@ final class CompanionServer {
         profile is! String ||
         (hasAudio != null && (mime != 'video/mp4' || hasAudio is! bool)) ||
         body['keepPhotoMetadata'] != false ||
+        (targetKbps != null &&
+            (mime != 'video/mp4' ||
+                targetKbps is! int ||
+                targetKbps < 100 ||
+                targetKbps > 32000)) ||
         (displayName != null &&
             (displayName is! String ||
                 displayName.runes.length > 255 ||
@@ -1382,6 +1458,7 @@ final class CompanionServer {
       'hasAudio': ?hasAudio,
       'displayName': ?displayName,
       'sourceModified': ?modified,
+      'videoTargetKbps': ?targetKbps,
     };
     final space = await _runWorker(['space', root.path]);
     final codecs = _jobs[id] == null
@@ -1566,6 +1643,7 @@ final class CompanionServer {
           input.path,
           partial.path,
           job['profile'] as String,
+          if (job['videoTargetKbps'] case final int target) '$target',
         ]);
         final bytes = await partial.length();
         if (bytes < 1 ||

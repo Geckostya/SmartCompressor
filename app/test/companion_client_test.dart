@@ -74,6 +74,23 @@ void main() {
       check({'aac': null}); // Legacy v1 advertised AAC as part of MP4.
     });
 
+    test(
+      'explicit video target requires a peer that honors the bitrate plan',
+      () {
+        void target(Map<String, dynamic> capabilities) =>
+            CompanionClient.checkInput(
+              capabilities,
+              mime: 'video/mp4',
+              profile: 'quality',
+              hasAudio: true,
+              bytes: 100,
+              videoTargetKbps: 2400,
+            );
+        expect(() => target(supported), error('unsupported_video_target'));
+        target({...supported, 'videoTargetKbps': true});
+      },
+    );
+
     test('HEVC needs explicit input codec support before transfer', () {
       expect(
         () => check({}, videoCodec: 'video/hevc'),
@@ -181,6 +198,27 @@ void main() {
           {...cancellation, 'id': 'd' * 32},
           id,
           manifest,
+        ),
+        identityError,
+      );
+    });
+
+    test('requested video bitrate is part of the returned job identity', () {
+      final requested = {...manifest, 'videoTargetKbps': 2400};
+      CompanionClient.checkJobIdentity(
+        {...accepted, 'videoTargetKbps': 2400},
+        id,
+        requested,
+      );
+      expect(
+        () => CompanionClient.checkJobIdentity(accepted, id, requested),
+        identityError,
+      );
+      expect(
+        () => CompanionClient.checkJobIdentity(
+          {...accepted, 'videoTargetKbps': 1800},
+          id,
+          requested,
         ),
         identityError,
       );

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import 'media_catalog.dart';
+import 'media_viewer.dart';
 
 class MediaPickerResult {
   const MediaPickerResult(this.entries, {this.systemPicker = false});
@@ -12,9 +13,17 @@ class MediaPickerResult {
 }
 
 class MediaPickerPage extends StatefulWidget {
-  const MediaPickerPage({super.key, this.catalog, this.history = const {}});
+  const MediaPickerPage({
+    super.key,
+    this.catalog,
+    this.history = const {},
+    this.initialShowCompressed = false,
+    this.onShowCompressedChanged,
+  });
   final MediaCatalog? catalog;
   final Map<String, CatalogHistory> history;
+  final bool initialShowCompressed;
+  final Future<bool> Function(bool)? onShowCompressedChanged;
   @override
   State<MediaPickerPage> createState() => _MediaPickerPageState();
 }
@@ -27,7 +36,8 @@ class _MediaPickerPageState extends State<MediaPickerPage>
   final Set<String> _unrefreshed = {};
   final Map<String, CatalogHistory> _verifiedHistory = {};
   final Set<String> _historyChecked = {};
-  bool _showCompressed = false;
+  late bool _showCompressed = widget.initialShowCompressed;
+  bool _savingFilter = false;
   bool _checkingHistory = false;
   bool _previewing = false;
   List<MediaEntry> _items = [];
@@ -50,6 +60,7 @@ class _MediaPickerPageState extends State<MediaPickerPage>
   @override
   void dispose() {
     _cancelHistory();
+    _thumbnails.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -62,10 +73,15 @@ class _MediaPickerPageState extends State<MediaPickerPage>
     }
   }
 
-  Future<void> _checkHistory(int generation) async {
+  Future<void> _checkHistory(
+    int generation,
+    List<MediaEntry> candidates,
+  ) async {
     if (widget.history.isEmpty) return;
     if (mounted) setState(() => _checkingHistory = true);
-    for (final entry in _items) {
+    final checked = <String>{};
+    final verified = <String, CatalogHistory>{};
+    for (final entry in candidates) {
       if (!mounted || generation != _generation) return;
       if (_historyChecked.contains(entry.uri)) continue;
       final history = historyForMedia(entry, widget.history);
@@ -77,17 +93,40 @@ class _MediaPickerPageState extends State<MediaPickerPage>
         /* Unknown files stay visible. */
       }
       if (!mounted || generation != _generation) return;
-      setState(() {
-        _historyChecked.add(entry.uri);
-        if (matches) {
-          _verifiedHistory[entry.uri] = history;
-        } else {
-          _verifiedHistory.remove(entry.uri);
-        }
-      });
+      checked.add(entry.uri);
+      if (matches) {
+        verified[entry.uri] = history;
+      }
     }
     if (mounted && generation == _generation) {
-      setState(() => _checkingHistory = false);
+      setState(() {
+        _historyChecked.addAll(checked);
+        for (final uri in checked) {
+          _verifiedHistory.remove(uri);
+        }
+        _verifiedHistory.addAll(verified);
+        _checkingHistory = false;
+      });
+    }
+  }
+
+  Future<void> _setShowCompressed(bool value) async {
+    if (_savingFilter) return;
+    setState(() => _savingFilter = true);
+    final saved =
+        await (widget.onShowCompressedChanged?.call(value) ??
+            Future.value(true));
+    if (!mounted) return;
+    setState(() {
+      _savingFilter = false;
+      if (saved) _showCompressed = value;
+    });
+    if (!saved) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Не удалось сохранить фильтр. Повторите.'),
+        ),
+      );
     }
   }
 
@@ -95,7 +134,18 @@ class _MediaPickerPageState extends State<MediaPickerPage>
     if (_previewing || _resolving || _leaving) return;
     setState(() => _previewing = true);
     try {
-      await _catalog.preview(entry);
+      await showMediaViewer(
+        context,
+        title: entry.name,
+        sources: [
+          ViewerSource(
+            uri: entry.uri,
+            label: entry.mime == 'video/mp4' ? 'Видео' : 'Фото',
+            mime: entry.mime,
+            external: () => _catalog.preview(entry),
+          ),
+        ],
+      );
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -119,6 +169,8 @@ class _MediaPickerPageState extends State<MediaPickerPage>
   Future<void> _refresh({bool request = false, bool more = false}) async {
     if (more && _busy) return;
     final generation = ++_generation;
+    // MethodChannel preserves FIFO delivery: cancellation is queued before
+    // the new page's native checks, without delaying its metadata/controls.
     unawaited(_cancelHistory());
     setState(() {
       _busy = true;
@@ -141,6 +193,9 @@ class _MediaPickerPageState extends State<MediaPickerPage>
             )
           : null;
       if (!mounted || generation != _generation) return;
+      // Publish ordinary rows immediately. A historical candidate remains
+      // visible/selectable as metadata, with a neutral preview until verified;
+      // it is never assumed compressed or flashed as a photo then hidden.
       setState(() {
         _access = access;
         if (!more) _unrefreshed.addAll(_selected.keys);
@@ -169,7 +224,7 @@ class _MediaPickerPageState extends State<MediaPickerPage>
           _error = 'Список изменился или устройство не поддерживает продолжение. Обновите список или выберите через Android.';
         }
       });
-      unawaited(_checkHistory(generation));
+      unawaited(_checkHistory(generation, _items.toList()));
     } catch (_) {
       if (mounted && generation == _generation) {
         setState(
@@ -372,8 +427,9 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                                 contentPadding: EdgeInsets.zero,
                                 title: const Text('Показывать сжатые'),
                                 value: _showCompressed,
-                                onChanged: (value) =>
-                                    setState(() => _showCompressed = value),
+                                onChanged: _savingFilter
+                                    ? null
+                                    : _setShowCompressed,
                               ),
                               if (_checkingHistory)
                                 const Text('Проверяем совпадения с историей…'),
@@ -579,6 +635,11 @@ class _MediaPickerPageState extends State<MediaPickerPage>
     final history =
         _verifiedHistory[entry.uri] ?? historyForMedia(entry, widget.history);
     final verified = _verifiedHistory.containsKey(entry.uri);
+    final pendingHistory =
+        !_showCompressed &&
+        !chosen &&
+        history?.digest != null &&
+        !_historyChecked.contains(entry.uri);
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
@@ -611,12 +672,19 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                     fit: StackFit.expand,
                     children: [
                       ExcludeSemantics(
-                        child: _Thumbnail(
-                          key: ValueKey('$_generation:${entry.uri}'),
-                          pool: _thumbnails,
-                          catalog: _catalog,
-                          entry: entry,
-                        ),
+                        child: pendingHistory
+                            ? const Center(
+                                child: Padding(
+                                  padding: EdgeInsets.all(12),
+                                  child: Text('Проверяем историю'),
+                                ),
+                              )
+                            : _Thumbnail(
+                                key: ValueKey('$_generation:${entry.uri}'),
+                                pool: _thumbnails,
+                                catalog: _catalog,
+                                entry: entry,
+                              ),
                       ),
                       Positioned(
                         top: 4,
@@ -735,7 +803,8 @@ class _Thumbnail extends StatefulWidget {
 
 class _ThumbnailState extends State<_Thumbnail> {
   late final _ThumbnailRequest _request = widget.pool.add(
-    () => widget.catalog.thumbnail(widget.entry.uri),
+    widget.catalog,
+    widget.entry,
   );
   @override
   void dispose() {
@@ -775,17 +844,31 @@ class _ThumbnailState extends State<_Thumbnail> {
 // Only mounted lazy-list rows enqueue work. Disposed rows leave the queue;
 // two active calls leave capacity for a native catalog query.
 class _ThumbnailRequest {
-  _ThumbnailRequest(this.load);
-  final Future<Uint8List?> Function() load;
+  _ThumbnailRequest(this.catalog, this.entry);
+  final MediaCatalog catalog;
+  final MediaEntry entry;
+  Future<Uint8List?> load() => catalog.thumbnail(entry.uri);
   final result = Completer<Uint8List?>();
   bool cancelled = false;
 }
 
 class _ThumbnailPool {
+  // Entry identity scopes reuse to one metadata snapshot. A native refresh
+  // produces fresh entries, so a same-size edit cannot inherit a stale image.
+  final _cache = <(MediaCatalog, MediaEntry), Uint8List>{};
+  int _cacheBytes = 0;
+  bool _disposed = false;
   final List<_ThumbnailRequest> _queue = [];
   int _active = 0;
-  _ThumbnailRequest add(Future<Uint8List?> Function() load) {
-    final request = _ThumbnailRequest(load);
+  _ThumbnailRequest add(MediaCatalog catalog, MediaEntry entry) {
+    final request = _ThumbnailRequest(catalog, entry);
+    final key = (catalog, entry);
+    final cached = _cache.remove(key);
+    if (cached != null) {
+      _cache[key] = cached;
+      request.result.complete(cached);
+      return request;
+    }
     _queue.add(request);
     _drain();
     return request;
@@ -798,6 +881,7 @@ class _ThumbnailPool {
   }
 
   void _drain() {
+    if (_disposed) return;
     while (_active < 2 && _queue.isNotEmpty) {
       final request = _queue.removeAt(0);
       _active++;
@@ -822,7 +906,30 @@ class _ThumbnailPool {
     if (!request.result.isCompleted) {
       request.result.complete(request.cancelled ? null : bytes);
     }
+    if (bytes != null && !request.cancelled && !_disposed) {
+      final key = (request.catalog, request.entry);
+      _cacheBytes -= _cache.remove(key)?.length ?? 0;
+      _cache[key] = bytes;
+      _cacheBytes += bytes.length;
+      while (_cache.length > 32 || _cacheBytes > 3 * 1024 * 1024) {
+        final evicted = _cache.remove(_cache.keys.first)!;
+        _cacheBytes -= evicted.length;
+        unawaited(ResizeImage(MemoryImage(evicted), width: 384).evict());
+      }
+    }
     _active--;
     _drain();
+  }
+
+  void dispose() {
+    _disposed = true;
+    for (final request in _queue.toList()) {
+      cancel(request);
+    }
+    for (final bytes in _cache.values) {
+      unawaited(ResizeImage(MemoryImage(bytes), width: 384).evict());
+    }
+    _cache.clear();
+    _cacheBytes = 0;
   }
 }

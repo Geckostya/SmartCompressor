@@ -45,5 +45,5 @@ target_compile_features(sc_media_worker PRIVATE cxx_std_20)
 target_compile_options(sc_media_worker PRIVATE /W4 /EHsc)
 target_compile_definitions(sc_media_worker PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(sc_media_worker PRIVATE windowsapp runtimeobject mfplat mfreadwrite
-  mfuuid bcrypt crypt32 ncrypt)
+  mfuuid bcrypt crypt32 ncrypt windowscodecs ole32)
 add_dependencies(${BINARY_NAME} sc_media_worker)

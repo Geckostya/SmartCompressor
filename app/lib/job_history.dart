@@ -59,6 +59,12 @@ const _reasons = {
   'legacy_error',
   'manifest_conflict',
   'media_failed',
+  'metadata_access',
+  'metadata_changed',
+  'metadata_unsupported',
+  'working_copy_required',
+  'file_in_use',
+  'unsupported_video_target',
   'new_jobs_paused',
   'no_space',
   'other_error',
@@ -119,6 +125,10 @@ String diagnosticReason(Object? value) =>
 
 /// A complete Android journal line holds either a single item or a batch.
 Iterable<Map<String, Object?>> androidJournalItems(Map<String, Object?> entry) {
+  if (entry.containsKey('hiddenHistory') ||
+      entry.containsKey('restoredHistory')) {
+    return const [];
+  }
   final batch = entry['items'];
   if (batch == null) return [entry];
   return (batch as List).cast<Map<String, Object?>>();

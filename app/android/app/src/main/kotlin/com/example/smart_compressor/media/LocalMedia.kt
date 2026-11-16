@@ -44,7 +44,7 @@ private const val PHOTO_PREVIEW_EDGE = 768
 
 internal class LocalMedia(
     private val context: Context,
-    progress: (Map<String, Any?>) -> Unit,
+    private val progress: (Map<String, Any?>) -> Unit,
 ) {
     private val resolver: ContentResolver get() = context.contentResolver
     private val publicationLock = Any()
@@ -52,6 +52,107 @@ internal class LocalMedia(
     private val image = ImageEngine(context)
     private val video = CompressionEngine(context, progress)
     val root = File(context.filesDir, "smartcompressor")
+    private val sources = SourceAccess(context, root)
+    private fun originalMetadataAccess(uri: Uri): Boolean = Build.VERSION.SDK_INT < 29 ||
+        uri.authority == "${context.packageName}.media" ||
+        context.checkSelfPermission(android.Manifest.permission.ACCESS_MEDIA_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private fun sourceFile(id: String): File {
+        val copied = File(folder(id), "original")
+        return if (copied.isFile) copied else if (sources.hasRecipe(id)) sources.file(id)
+        else throw unavailableSource()
+    }
+
+    fun closeSources() = sources.close()
+    fun closeSource(id: String) = sources.close(id)
+    fun sourceKeys(id: String): Set<String> = if (sources.hasRecipe(id)) sources.keys(id)
+        else File(folder(id), "original-source").takeIf { it.isFile }?.readText()
+            ?.let { setOf("uri:$it") }.orEmpty()
+    fun uriKeys(uri: Uri): Set<String> {
+        val stamp = runCatching { resolver.openFileDescriptor(uri, "r")?.use { SourceStamp.read(it) } }.getOrNull()
+        return setOf("uri:$uri") + stamp?.let { setOf("file:${it.key}") }.orEmpty()
+    }
+
+    /** Selection is metadata-only. No whole-file copy, SHA or sample walks. */
+    fun prepareMetadata(id: String, uri: Uri): Map<String, Any?> {
+        val timings = MediaTimings()
+        val owned = File(folder(id), "original")
+        if (owned.isFile) {
+            // A crash may have committed an explicitly requested snapshot before
+            // its Dart journal update. Review that snapshot, not a newer URI.
+            val details = timings.measure("metadata") { MediaValidation.inspect(owned, decodeSamples = false, metadataOnly = true) }
+            val plan = if (details.mime == "video/mp4") timings.measure("metadata") { video.plannedVideoBitrates(owned.path) } else null
+            return details.describe() + mapOf("bytes" to owned.length(), "usesWorkingCopy" to true,
+                "sourcePreviewUri" to FileProvider.getUriForFile(context, "${context.packageName}.media", owned).toString(),
+                "requiresWorkingCopy" to false, "plannedVideoKbps" to plan, "timings" to timings.report())
+        }
+        val selected = timings.measure("metadata") { selection(uri) }
+        return try {
+            sources.probe(uri) { probe ->
+                val details = timings.measure("metadata") {
+                    MediaValidation.inspect(probe.file, decodeSamples = false, metadataOnly = true)
+                }
+                val planned = if (details.mime == "video/mp4") timings.measure("metadata") {
+                    video.plannedVideoBitrates(probe.file.path)
+                } else null
+                sources.record(id, uri, probe.stamp?.signature, probe.direct)
+                details.describe() + mapOf(
+                    "bytes" to probe.stamp?.bytes, "sourceKey" to probe.stamp?.key,
+                    "sourceRevision" to probe.stamp?.signature, "requiresWorkingCopy" to false,
+                    "plannedVideoKbps" to planned, "timings" to timings.report(),
+                )
+            }
+        } catch (failure: MediaProblem) {
+            if (failure.code != "working_copy_required") throw failure
+            sources.record(id, uri, null, false)
+            selected + mapOf("requiresWorkingCopy" to true, "timings" to timings.report())
+        }
+    }
+
+    /** Invoked only after launch consent, or an explicit per-file copy action. */
+    fun prepareUse(id: String, copy: Boolean, preserveMetadata: Boolean = false, cancelled: () -> Boolean): Map<String, Any?> {
+        if (preserveMetadata && sources.hasRecipe(id) && !originalMetadataAccess(sources.uri(id))) {
+            throw MediaProblem("metadata_access", "Android может скрывать геометку. Разрешите доступ к местоположению медиа или явно выключите сохранение даты и GPS для этого типа файлов.")
+        }
+        val timings = MediaTimings()
+        if (copy && sources.hasRecipe(id) && !File(folder(id), "original").isFile) {
+            // Validate the selected descriptor revision before starting a copy.
+            // Non-seekable sources have a separate explicit-copy review path.
+            runCatching { sources.check(id) }.getOrElse {
+                if (it !is MediaProblem || it.code != "working_copy_required") throw it
+            }
+            val direct = runCatching { sources.file(id) }.isSuccess
+            val result = stage(id, sources.uri(id), null, makeThumbnail = false, cancelled = cancelled)
+            if (direct) try { sources.check(id) } catch (failure: Throwable) {
+                File(folder(id), "original").delete()
+                File(folder(id), "original-source").delete()
+                throw failure
+            }
+            sources.close(id)
+            return result + mapOf("sourceMode" to "copy", "usesWorkingCopy" to true,
+                "sourcePreviewUri" to FileProvider.getUriForFile(context, "${context.packageName}.media", File(folder(id), "original")).toString())
+        }
+        val input = sourceFile(id)
+        val hash = timings.measure("sha") { input.digest(cancelled) }
+        val details = timings.measure("validation") {
+            MediaValidation.inspect(input, decodeSamples = false, countFrames = true,
+                checkAudioTiming = true, timings = timings)
+        }
+        if (sources.hasRecipe(id) && !File(folder(id), "original").isFile) sources.check(id)
+        if (cancelled()) throw MediaProblem("cancelled", "Операция отменена")
+        return details.describe() + mapOf(
+            "bytes" to input.length(), "sha256" to hash,
+            "sourceMode" to if (File(folder(id), "original").isFile) "copy" else "direct",
+            "usesWorkingCopy" to File(folder(id), "original").isFile,
+            "sourcePreviewUri" to File(folder(id), "original").takeIf { it.isFile }?.let {
+                FileProvider.getUriForFile(context, "${context.packageName}.media", it).toString()
+            },
+            "trashSource" to if (sources.hasRecipe(id)) OriginalTrash.sourceUri(context, sources.uri(id),
+                if (details.mime == "image/jpeg") "images" else "video")?.toString()
+                else File(folder(id), "original-source").takeIf { it.isFile }?.readText(),
+            "timings" to timings.report(),
+        )
+    }
 
     fun selection(uri: Uri): Map<String, Any?> {
         val values = resolver.query(
@@ -71,22 +172,24 @@ internal class LocalMedia(
         )
     }
 
-    fun stage(id: String, uri: Uri, expectedDigest: String?, cancelled: () -> Boolean): Map<String, Any?> {
+    fun stage(id: String, uri: Uri, expectedDigest: String?, makeThumbnail: Boolean = true, cancelled: () -> Boolean): Map<String, Any?> {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT)
+        val timings = MediaTimings()
         val folder = folder(id)
         val input = File(folder, "original")
         val partial = File(folder, "original.partial")
         val sourceRecord = File(folder, "original-source")
         if (expectedDigest == null && input.isFile) {
-            val details = MediaValidation.inspect(input, report = true)
-            val digest = input.digest()
-            thumbnails.prepare(folder, digest, details)
+            val details = timings.measure("validation") { MediaValidation.inspect(input, report = makeThumbnail, timings = timings) }
+            val digest = timings.measure("sha") { input.digest() }
+            if (makeThumbnail) timings.measure("thumbnail") { thumbnails.prepare(folder, digest, details) }
             return details.describe() + mapOf(
                 "bytes" to input.length(), "sha256" to digest,
                 "trashSource" to sourceRecord.takeIf { it.isFile }?.readText(),
+                "timings" to timings.report(),
             )
         }
-        val selection = readSource { selection(uri) }
+        val selection = timings.measure("metadata") { readSource { selection(uri) } }
         val kind = when (selection["mime"]) {
             "image/jpeg" -> "images"
             "video/mp4" -> "video"
@@ -97,18 +200,21 @@ internal class LocalMedia(
         requireSpace(knownBytes?.coerceAtLeast(0) ?: 0)
         val digest = MessageDigest.getInstance("SHA-256")
         try {
-            val stream = readSource { resolver.openInputStream(uri) } ?: throw unavailableSource()
-            stream.use { source ->
+            val view = if (Build.VERSION.SDK_INT >= 29 && uri.authority == MediaStore.AUTHORITY &&
+                context.checkSelfPermission(android.Manifest.permission.ACCESS_MEDIA_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) MediaStore.setRequireOriginal(uri) else uri
+            val stream = readSource { resolver.openInputStream(view) } ?: throw unavailableSource()
+            timings.measure("copySha") { stream.use { source ->
                 partial.outputStream().use { sink ->
                     transfer(source, sink, digest, document = true, cancelled = cancelled)
                     sink.fd.sync()
                 }
-            }
+            } }
             val hash = digest.hex()
             if (expectedDigest != null && hash != expectedDigest) {
                 throw MediaProblem("source_mismatch", "Байты выбранного файла отличаются от исходника задания.")
             }
-            val details = MediaValidation.inspect(partial, report = true)
+            val details = timings.measure("validation") { MediaValidation.inspect(partial, report = makeThumbnail, timings = timings) }
             if (cancelled()) throw MediaProblem("cancelled", "Операция отменена")
             val confirmedSource = trashSource?.takeIf {
                 OriginalTrash.sourceUri(context, uri, kind) == it
@@ -122,11 +228,14 @@ internal class LocalMedia(
             } else if (expectedDigest == null && sourceRecord.exists() && !sourceRecord.delete()) {
                 throw MediaProblem("cleanup_failed", "Не удалось очистить данные о прежнем исходнике")
             }
+            writeMarker(AtomicFile(File(folder, "source-original-access")),
+                if (originalMetadataAccess(uri)) "original" else "possibly-redacted")
             Files.move(partial.toPath(), input.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            thumbnails.prepare(folder, hash, details)
+            if (makeThumbnail) timings.measure("thumbnail") { thumbnails.prepare(folder, hash, details) }
             return details.describe() + mapOf(
                 "bytes" to input.length(), "sha256" to hash,
                 "trashSource" to confirmedSource,
+                "timings" to timings.report(),
             )
         } finally {
             partial.delete()
@@ -141,7 +250,7 @@ internal class LocalMedia(
     fun refreshSelectionThumbnail(id: String, sourceDigest: String): ByteArray? {
         requireIdentifier(id)
         val dir = File(root, "media/$id")
-        val input = File(dir, "original")
+        val input = sourceFile(id)
         if (!input.isFile || input.digest() != sourceDigest) return null
         val details = MediaValidation.inspect(input, decodeSamples = false)
         if (!thumbnails.prepare(dir, sourceDigest, details, force = true)) return null
@@ -150,10 +259,12 @@ internal class LocalMedia(
 
     fun checkLocalVideo(id: String) {
         val source = try {
-            MediaValidation.inspect(File(folder(id), "original"), decodeSamples = false)
+            MediaValidation.inspect(sourceFile(id), decodeSamples = false, metadataOnly = true)
         } catch (_: MediaProblem) {
             // Encoding checks the staged digest and exposes the source recovery action.
             return
+        } finally {
+            sources.close(id)
         }
         if (source.mime == "video/mp4") requireLocalVideo(source)
     }
@@ -196,11 +307,13 @@ internal class LocalMedia(
         originalDigest: String,
         keepPhotoMetadata: Boolean,
         compact: Boolean,
+        keepVideoMetadata: Boolean = false,
         cancelled: () -> Boolean,
     ): Map<String, Any?> {
         requireIdentifier(attempt)
         val folder = folder(id)
-        val input = File(folder, "original")
+        progress(mapOf("id" to attempt, "phase" to "validating_input"))
+        val input = withContext(Dispatchers.IO) { sourceFile(id) }
         val source = withContext(Dispatchers.IO) {
             if (!input.isFile || input.digest(cancelled) != originalDigest) {
                 throw MediaProblem("source_changed", "Рабочая копия исходника изменилась")
@@ -211,10 +324,33 @@ internal class LocalMedia(
             }
         }
         val name = "result-$attempt"
+        if (keepPhotoMetadata || keepVideoMetadata) {
+            val copied = File(folder, "original").isFile
+            val confirmed = if (copied) readMarker(AtomicFile(File(folder, "source-original-access"))) == "original"
+                else sources.hasRecipe(id) && originalMetadataAccess(sources.uri(id))
+            if (!confirmed) {
+                sources.close(id)
+                throw MediaProblem("metadata_access", "Не подтверждён доступ к исходным геометкам этой рабочей копии. Выберите исходник заново с доступом к GPS или явно отключите сохранение метаданных.")
+            }
+        }
         val output = File(folder, "$name.${source.extension}")
         if (output.exists()) throw MediaProblem("attempt_exists", "Попытка уже содержит выходной файл")
         PublicationJournal(folder).fresh(attempt)
         var retain = false
+        var codecBackend: Map<String, Any?> = emptyMap()
+        val capture = if (source.mime == "video/mp4" && keepVideoMetadata) withContext(Dispatchers.IO) {
+            try {
+                Mp4CaptureMetadata.read(input).also {
+                    if ((source.videoHasDate && !it.hasDate) ||
+                        (source.videoHasLocation && !it.hasLocation)) {
+                        throw IllegalArgumentException("Unrecognized capture fields")
+                    }
+                }
+            } catch (_: Exception) {
+                sources.close(id)
+                throw MediaProblem("metadata_unsupported", "Не удалось безопасно прочитать дату или GPS видео. Исходник сохранён. Для этого файла можно явно отключить сохранение метаданных.")
+            }
+        } else null
         try {
             if (cancelled()) throw MediaProblem("cancelled", "Операция отменена")
             if (source.mime == "image/jpeg") {
@@ -223,11 +359,14 @@ internal class LocalMedia(
                         "format" to "jpeg", "quality" to if (compact) 65 else 82,
                         "keepOriginalIfLarger" to false,
                     )), folder.path, name)
-                    if (keepPhotoMetadata) source.jpegMetadata!!.writeTo(output)
+                    if (keepPhotoMetadata) try { source.jpegMetadata!!.writeTo(output) }
+                    catch (failure: MediaProblem) { throw failure }
+                    catch (_: Exception) { throw MediaProblem("metadata_unsupported", "Не удалось перенести дату или GPS JPEG. Исходник сохранён; можно явно выключить сохранение метаданных.") }
                 }
             }
             suspend fun encodeVideo(software: Boolean) {
-                video.compress(attempt, input.path, CompressionConfig.fromMap(mapOf(
+                progress(mapOf("id" to attempt, "phase" to "encoding", "software" to software))
+                codecBackend = video.compress(attempt, input.path, CompressionConfig.fromMap(mapOf(
                     "codec" to "h264", "qualityPercent" to if (compact) 38 else 65,
                     "keepOriginalIfLarger" to false,
                 )), folder.path, name,
@@ -239,7 +378,13 @@ internal class LocalMedia(
                 )
             }
             suspend fun checkedOutput(): MediaDetails = withContext(Dispatchers.IO) {
+                progress(mapOf("id" to attempt, "phase" to "validating_output"))
                 if (cancelled()) throw MediaProblem("cancelled", "Операция отменена")
+                if (source.mime == "video/mp4") try {
+                    Mp4CaptureMetadata.apply(output, capture)
+                } catch (_: IllegalArgumentException) {
+                    throw MediaProblem("metadata_changed", "Дата или GPS не прошли проверку в копии. Непроверенный результат не сохранён; исходник не изменён.")
+                }
                 MediaValidation.inspect(output, countFrames = true, checkAudioTiming = true).also {
                     MediaValidation.compare(source, it, keepPhotoMetadata)
                 }
@@ -268,11 +413,19 @@ internal class LocalMedia(
             return withContext(Dispatchers.IO) {
                 if (cancelled()) throw MediaProblem("cancelled", "Операция отменена")
                 val bytes = output.length()
+                if (sources.hasRecipe(id) && !File(folder, "original").isFile) {
+                    sources.check(id)
+                    if (input.digest(cancelled) != originalDigest) {
+                        throw MediaProblem("source_changed", "Исходник изменился во время сжатия. Непроверенная копия не сохранена.")
+                    }
+                }
                 FileSync.sync(output)
                 val verified = result.describe() + mapOf(
                     "bytes" to bytes, "smaller" to (bytes < input.length()), "sha256" to output.digest(),
                     "sourceMedia" to source.report(),
                     "softwareFallback" to softwareFallback,
+                    "codecBackend" to codecBackend.filterKeys { it in setOf("videoEncoder", "videoDecoder", "encoderHardwareAccelerated") },
+                    "captureMetadataVerified" to true,
                 )
                 if (cancelled()) throw MediaProblem("cancelled", "Операция отменена")
                 retain = true
@@ -292,6 +445,7 @@ internal class LocalMedia(
             throw error
         } finally {
             if (!retain) output.delete()
+            sources.close(id)
         }
     }
 
@@ -306,7 +460,7 @@ internal class LocalMedia(
     ): Map<String, Any> {
         requireIdentifier(attempt)
         val dir = folder(id)
-        val original = File(dir, "original")
+        val original = sourceFile(id)
         if (!original.isFile || original.digest() != sourceDigest) {
             throw MediaProblem("source_changed", "Рабочая копия исходника изменилась")
         }
@@ -350,6 +504,16 @@ internal class LocalMedia(
         val result = MediaValidation.inspect(candidate, checkAudioTiming = true, report = true)
         try {
             MediaValidation.compare(source, result, false)
+            if (source.mime == "video/mp4") {
+                val metadata = Mp4CaptureMetadata.read(candidate)
+                if (metadata.hasDate || metadata.hasLocation) {
+                    throw MediaProblem("metadata_changed", "ПК не удалил дату или GPS видео. Непроверенная копия не сохранена.")
+                }
+            }
+            if (sources.hasRecipe(id) && !File(folder(id), "original").isFile) {
+                sources.check(id)
+                if (original.digest() != sourceDigest) throw MediaProblem("source_changed", "Исходник изменился во время проверки ответа ПК")
+            }
         } catch (failure: MediaProblem) {
             if (candidate == scratch) scratch.delete()
             throw failure
@@ -360,6 +524,7 @@ internal class LocalMedia(
         return result.describe() + mapOf(
             "bytes" to bytes, "smaller" to (bytes < original.length()), "sha256" to resultDigest,
             "sourceMedia" to source.report(),
+            "captureMetadataVerified" to true,
         )
     }
 
@@ -406,6 +571,7 @@ internal class LocalMedia(
     }
 
     fun release(id: String) = synchronized(publicationLock) {
+        sources.close(id)
         requireIdentifier(id)
         val dir = File(root, "media/$id")
         if (!dir.exists()) return@synchronized
@@ -662,10 +828,10 @@ internal class LocalMedia(
         return published(finished, resultDigest)
     }
 
-    data class PreparedCheck(val sourceDigest: String?, val countFrames: Boolean, val keepPhotoMetadata: Boolean)
+    data class PreparedCheck(val sourceDigest: String?, val countFrames: Boolean, val keepPhotoMetadata: Boolean, val keepVideoMetadata: Boolean = false)
 
     private fun validatePreparedCopy(id: String, attempt: String, resultDigest: String, check: PreparedCheck) {
-        val source = File(folder(id), "original")
+        val source = sourceFile(id)
         if (check.sourceDigest == null || !source.isFile || source.digest() != check.sourceDigest) {
             throw MediaProblem("source_changed", "Рабочий исходник недоступен или изменился. Выберите тот же исходник снова; скрытая копия удерживается.")
         }
@@ -679,6 +845,11 @@ internal class LocalMedia(
             )
             val copy = MediaValidation.inspect(output, countFrames = check.countFrames, checkAudioTiming = true)
             MediaValidation.compare(original, copy, check.keepPhotoMetadata)
+            if (original.mime == "video/mp4") {
+                val wanted = if (check.keepVideoMetadata) Mp4CaptureMetadata.read(source)
+                    else Mp4CaptureMetadata.Capture(0, 0, emptyList())
+                if (!wanted.same(Mp4CaptureMetadata.read(output))) throw MediaProblem("metadata_changed", "Дата или GPS подготовленной копии не прошли проверку")
+            }
         } catch (failure: MediaProblem) {
             throw MediaProblem("publication_invalid", "${failure.message}. Повторите обработку файла.")
         }
@@ -786,7 +957,10 @@ internal class LocalMedia(
 
     fun matches(uri: Uri, expectedDigest: String): Boolean {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT)
-        return resolver.openInputStream(uri)?.use { stream ->
+        val view = if (Build.VERSION.SDK_INT >= 29 && uri.authority == MediaStore.AUTHORITY &&
+            context.checkSelfPermission(android.Manifest.permission.ACCESS_MEDIA_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) MediaStore.setRequireOriginal(uri) else uri
+        return resolver.openInputStream(view)?.use { stream ->
             val digest = MessageDigest.getInstance("SHA-256")
             transfer(stream, null, digest) { false }
             digest.hex() == expectedDigest

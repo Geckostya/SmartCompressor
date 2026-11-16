@@ -192,7 +192,11 @@ final class CompanionClient {
     required int? bytes,
     String? videoCodec,
     String? audioCodec,
+    int? videoTargetKbps,
   }) {
+    if (videoTargetKbps != null && capabilities['videoTargetKbps'] != true) {
+      throw const CompanionError('unsupported_video_target');
+    }
     final media = capabilities['media'];
     final profiles = capabilities['profiles'];
     final metadata = capabilities['photoMetadata'];
@@ -270,7 +274,9 @@ final class CompanionClient {
       const fields = ['item', 'attempt', 'sha256', 'bytes', 'mime', 'profile'];
       if (fields.every((field) => reply[field] == manifest[field]) &&
           (!reply.containsKey('hasAudio') ||
-              reply['hasAudio'] == manifest['hasAudio'])) {
+              reply['hasAudio'] == manifest['hasAudio']) &&
+          (manifest['videoTargetKbps'] == null ||
+              reply['videoTargetKbps'] == manifest['videoTargetKbps'])) {
         return;
       }
     }
@@ -303,7 +309,12 @@ final class CompanionClient {
     Map<String, dynamic> record,
   ) => _json('PUT', '/v1/jobs/$id/receipt', body: record);
 
-  Future<Map<String, dynamic>> upload(String id, File input, int length) async {
+  Future<Map<String, dynamic>> upload(
+    String id,
+    File input,
+    int length, {
+    void Function(int, int)? onProgress,
+  }) async {
     final request = await _open('PUT', '/v1/jobs/$id/input');
     request.contentLength = length;
     request.headers.contentType = ContentType.binary;
@@ -320,11 +331,14 @@ final class CompanionClient {
         );
       }
 
+      var sent = 0;
       progress();
       try {
         await request.addStream(
           input.openRead().map((chunk) {
             progress();
+            sent += chunk.length;
+            onProgress?.call(sent, length);
             return chunk;
           }),
         );
@@ -346,6 +360,7 @@ final class CompanionClient {
     int length,
     String expectedHash, {
     bool verifyStoredResult = false,
+    void Function(int, int)? onProgress,
   }) async {
     if (length < 1 ||
         length > maxMediaBytes ||
@@ -380,6 +395,7 @@ final class CompanionClient {
       try {
         await for (final chunk in response.timeout(_timeout)) {
           received += chunk.length;
+          onProgress?.call(received, length);
           if (received > length) throw const CompanionError('result_length');
           hash.add(chunk);
           var offset = 0;

@@ -34,6 +34,8 @@ class SelectionThumbnails {
 
   final ThumbnailLoader _load;
   final _cache = <ThumbnailKey, Uint8List?>{};
+  final _timings = <String, Map<Object?, Object?>>{};
+  Map<Object?, Object?>? timings(String id) => _timings[id];
   final _pending = <ThumbnailKey, _ThumbnailRequest>{};
   final _queue = Queue<_ThumbnailRequest>();
   bool _active = false;
@@ -59,6 +61,30 @@ class SelectionThumbnails {
       return Future.value(value);
     }
     return _enqueue(key, () => _load(id, digest));
+  }
+
+  Future<Uint8List?> loadUri(String id, String uri, String revision) {
+    if (_disposed ||
+        !_id.hasMatch(id) ||
+        Uri.tryParse(uri)?.scheme != 'content') {
+      return Future.value();
+    }
+    // A cosmetic preview key; it is never used as evidence of file identity.
+    final key = (id: id, digest: 'preview:$uri:$revision');
+    if (_cache.containsKey(key)) return Future.value(_cache[key]);
+    return _enqueue(key, () async {
+      final result = await _channel.invokeMapMethod<Object?, Object?>(
+        'selectionUriThumbnail',
+        {'uri': uri},
+      );
+      if (result?['timings'] case final Map timings) {
+        _timings[id] = timings.cast<Object?, Object?>();
+        while (_timings.length > maxEntries) {
+          _timings.remove(_timings.keys.first);
+        }
+      }
+      return result?['bytes'] as Uint8List?;
+    });
   }
 
   Future<Uint8List?> refresh(
@@ -146,6 +172,9 @@ class SelectionThumbnails {
   }
 
   void dropIds(Set<String> ids) {
+    for (final id in ids) {
+      _timings.remove(id);
+    }
     for (final key in {
       ..._cache.keys,
       ..._pending.keys,

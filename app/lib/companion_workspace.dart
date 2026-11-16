@@ -15,6 +15,7 @@ import 'companion_recovery_hint.dart';
 import 'companion_storage_page.dart';
 import 'selection_thumbnails.dart';
 import 'selection_thumbnail_view.dart';
+import 'media_viewer.dart';
 
 String _size(int bytes) => '${(bytes / (1024 * 1024)).toStringAsFixed(2)} МиБ';
 
@@ -58,8 +59,22 @@ class _CompanionEntryState extends State<CompanionEntry> {
         job['sha256'] as String,
       );
       if (file == null) throw StateError('Файл уже недоступен или изменился.');
-      await const MethodChannel('smartcompressor/companion')
-          .invokeMethod<void>('previewMedia', file.absolute.path);
+      if (!mounted) return;
+      await showMediaViewer(
+        context,
+        title: job['displayName'] as String? ?? 'Просмотр',
+        sources: [
+          ViewerSource(
+            uri: file.absolute.uri.toString(),
+            label: 'Файл на ПК',
+            mime: job['mime'] as String,
+            worker: _storage.worker,
+            external: () =>
+                const MethodChannel('smartcompressor/companion')
+                    .invokeMethod<void>('previewMedia', file.absolute.path),
+          ),
+        ],
+      );
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -245,6 +260,8 @@ class _CompanionEntryState extends State<CompanionEntry> {
           server.clearHistory(ids);
         case HistoryAction.report:
           await showDiagnosticReport(context, server.diagnosticReport());
+        case HistoryAction
+            .restore: // Local Android archive is not offered here.
         case null:
           break;
       }

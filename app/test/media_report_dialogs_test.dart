@@ -142,10 +142,7 @@ void main() {
         );
         await tester.tap(find.text('Проверить'));
         await tester.pumpAndSettle();
-        expect(
-          find.textContaining('Размер и время заранее неизвестны'),
-          findsOneWidget,
-        );
+        expect(find.textContaining('Исходники останутся'), findsOneWidget);
         expect(find.text('Параметр JPEG: 65/100, с потерями'), findsNothing);
         await tester.ensureVisible(find.text('Подробности сжатия').first);
         await tester.tap(find.text('Подробности сжатия').first);

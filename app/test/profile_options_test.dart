@@ -65,6 +65,10 @@ void main() {
         case 'storageRoot':
           return root.path;
         case 'readPreferences':
+          return const AppPreferences(
+            keepPhotoMetadata: false,
+            keepVideoMetadata: false,
+          ).encode();
         case 'writePreferences':
           return null;
         case 'selectionThumbnail':
@@ -192,12 +196,13 @@ void main() {
         keepPhotoMetadata: true,
         onComputer: true,
       );
+      expect(jobs.error, isNull);
       expect(
-        jobs.error,
-        contains('профиль ПК требует удалить дату и геометку JPEG'),
-      );
-      expect(
-        jobs.items.every((item) => item.phase == LocalPhase.ready),
+        jobs.items.every(
+          (item) =>
+              item.phase == LocalPhase.failed &&
+              item.data['errorCode'] == 'metadata_unsupported',
+        ),
         isTrue,
       );
       expect(
@@ -527,7 +532,10 @@ void main() {
       }
 
       final computer2 = find.byKey(const Key('start-computer'));
-      final metadata = find.byType(SwitchListTile);
+      final metadata = find.widgetWithText(
+        SwitchListTile,
+        'Сохранить доступные дату и геометку JPEG',
+      );
       final options = find.byKey(const PageStorageKey('compression-options'));
       await waitFor(options);
       await tester.ensureVisible(options);
@@ -573,7 +581,19 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(exclude);
       final computer1 = find.text('Сжать на ПК (1)');
-      await waitFor(find.text('Исключён из пакета'));
+      for (
+        var i = 0;
+        i < 100 && find.text('Фото.jpg').evaluate().isNotEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('Исключён из пакета'), findsNothing);
+      expect(find.text('Фото.jpg'), findsNothing);
       await tester.scrollUntilVisible(
         computer1,
         -250,
@@ -586,7 +606,13 @@ void main() {
             .onPressed,
         isNotNull,
       );
-      expect(find.byType(SwitchListTile), findsNothing);
+      expect(
+        find.widgetWithText(
+          SwitchListTile,
+          'Сохранить доступные дату и геометку JPEG',
+        ),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
     });
   }

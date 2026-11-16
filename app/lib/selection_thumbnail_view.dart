@@ -15,6 +15,8 @@ class SelectionThumbnailView extends StatefulWidget {
     this.regenerate,
     this.large = false,
     this.original = true,
+    this.uri,
+    this.revision = '',
   });
   final SelectionThumbnails store;
   final String id;
@@ -24,6 +26,8 @@ class SelectionThumbnailView extends StatefulWidget {
   final Future<Uint8List?> Function()? regenerate;
   final bool large;
   final bool original;
+  final String? uri;
+  final String revision;
 
   @override
   State<SelectionThumbnailView> createState() => _SelectionThumbnailViewState();
@@ -44,15 +48,25 @@ class _SelectionThumbnailViewState extends State<SelectionThumbnailView> {
     super.didUpdateWidget(old);
     if (old.id != widget.id ||
         old.digest != widget.digest ||
+        old.uri != widget.uri ||
+        old.revision != widget.revision ||
         old.store != widget.store) {
       _read();
     }
   }
 
   void _read() {
-    _future = widget.digest == null
+    _future = _load();
+  }
+
+  Future<Uint8List?> _load() async {
+    if (widget.digest != null) {
+      final bytes = await widget.store.load(widget.id, widget.digest!);
+      if (bytes != null) return bytes;
+    }
+    return widget.uri == null
         ? null
-        : widget.store.load(widget.id, widget.digest!);
+        : widget.store.loadUri(widget.id, widget.uri!, widget.revision);
   }
 
   Future<void> _retry() async {

@@ -39,10 +39,15 @@ internal class AppSettingsAccess(private val context: Context) {
         val value = JSONObject(text)
         when (value.getInt("schema")) {
             1 -> require(value.get("compact") is Boolean)
-            2 -> require(value.get("photoCompact") is Boolean && value.get("videoCompact") is Boolean)
+            2, 3 -> require(value.get("photoCompact") is Boolean && value.get("videoCompact") is Boolean)
             else -> error("Unsupported settings schema")
         }
         require(value.get("keepPhotoMetadata") is Boolean)
+        if (value.getInt("schema") == 3) {
+            for (key in listOf("keepVideoMetadata", "copyBeforeCompression", "showCompressed")) {
+                require(value.get(key) is Boolean)
+            }
+        }
         require(text.toByteArray(Charsets.UTF_8).size <= 4096)
         val parent = requireNotNull(file.baseFile.parentFile)
         check(parent.isDirectory || parent.mkdirs())
@@ -66,6 +71,8 @@ internal class AppSettingsAccess(private val context: Context) {
             "versionCode" to info.longVersionCode,
             "androidSdk" to Build.VERSION.SDK_INT,
             "notifications" to context.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
+            "canManageMedia" to (Build.VERSION.SDK_INT >= 31 && android.provider.MediaStore.canManageMedia(context)),
+            "mediaLocation" to (context.checkSelfPermission(android.Manifest.permission.ACCESS_MEDIA_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED),
             "freeBytes" to StatFs(context.filesDir.path).availableBytes,
         )
     }

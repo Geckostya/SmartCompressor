@@ -15,10 +15,24 @@ import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
 import com.example.smart_compressor.media.MediaValidation
+import com.example.smart_compressor.media.SourceStamp
 
 /** Read-only, paged device catalog. Never stages, hashes, or changes library files. */
 internal class MediaCatalog(private val context: Context) {
     private val checks = AtomicLong()
+    private val cacheHits = AtomicLong()
+    private val hashPasses = AtomicLong()
+    private val hashBytes = AtomicLong()
+    private val cacheableReads = AtomicLong()
+    private val thumbnailNanos = AtomicLong()
+    private val thumbnailCalls = AtomicLong()
+    fun performance(): Map<String, Long> = mapOf("cacheHits" to cacheHits.get(), "hashPasses" to hashPasses.get(),
+        "hashBytes" to hashBytes.get(), "cacheableReads" to cacheableReads.get(),
+        "thumbnailCalls" to thumbnailCalls.get(), "thumbnailMicros" to thumbnailNanos.get() / 1000)
+    private data class Verified(val revision: SourceStamp, val matches: Boolean)
+    private val verified = object : LinkedHashMap<String, Verified>(256, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Verified>?) = size > 256
+    }
     fun cancelChecks() { checks.incrementAndGet() }
     private val resolver get() = context.contentResolver
     private fun granted(permission: String) =
@@ -127,6 +141,8 @@ internal class MediaCatalog(private val context: Context) {
     }
 
     fun thumbnail(value: String): ByteArray? {
+        val start = System.nanoTime()
+        try {
         val uri = uri(value)
         val bitmap = resolver.loadThumbnail(uri, Size(384, 384), null)
         try {
@@ -135,6 +151,7 @@ internal class MediaCatalog(private val context: Context) {
                 else it.toByteArray().takeIf { bytes -> bytes.size <= 256 * 1024 }
             }
         } finally { bitmap.recycle() }
+        } finally { thumbnailCalls.incrementAndGet(); thumbnailNanos.addAndGet(System.nanoTime() - start) }
     }
 
     /** Only known history candidates are hashed, one at a time in Flutter.
@@ -142,10 +159,27 @@ internal class MediaCatalog(private val context: Context) {
     fun matches(value: String, expected: String): Boolean {
         require(expected.matches(Regex("[a-f0-9]{64}")))
         val generation = checks.get()
-        val uri = uri(value)
-        val digest = MessageDigest.getInstance("SHA-256")
-        var total = 0L
-        resolver.openInputStream(uri)?.use { input ->
+        val rawUri = uri(value)
+        val uri = if (Build.VERSION.SDK_INT >= 29 && granted(Manifest.permission.ACCESS_MEDIA_LOCATION))
+            MediaStore.setRequireOriginal(rawUri) else rawUri
+        val asset = resolver.openAssetFileDescriptor(uri, "r") ?: return false
+        asset.use {
+            val stamp = SourceStamp.read(asset.parcelFileDescriptor)
+            val wholeFile = stamp != null && asset.startOffset == 0L &&
+                (asset.declaredLength < 0 || asset.declaredLength == stamp.bytes)
+            // Files changed in the current filesystem timestamp quantum cannot
+            // reuse verification. Leave a quiet interval even on coarse FUSE.
+            val quiet = stamp != null && stamp.changedSeconds > 0 &&
+                stamp.changedSeconds * 1000 + stamp.changedNanos / 1_000_000 <= System.currentTimeMillis() - 2000
+            if (wholeFile) cacheableReads.incrementAndGet()
+            val key = "${granted(Manifest.permission.ACCESS_MEDIA_LOCATION)}:$value\n$expected"
+            if (wholeFile && quiet) synchronized(verified) {
+                verified[key]?.takeIf { it.revision == stamp }?.let { cacheHits.incrementAndGet(); return it.matches }
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            hashPasses.incrementAndGet()
+            var total = 0L
+            asset.createInputStream().use { input ->
             val buffer = ByteArray(128 * 1024)
             while (true) {
                 if (checks.get() != generation) return false
@@ -155,8 +189,18 @@ internal class MediaCatalog(private val context: Context) {
                 if (total > MediaValidation.MAX_BYTES) return false
                 digest.update(buffer, 0, count)
             }
-        } ?: return false
-        return checks.get() == generation &&
-            digest.digest().joinToString("") { "%02x".format(it) } == expected
+            }
+            if (checks.get() != generation) return false
+            hashBytes.addAndGet(total)
+            val match = digest.digest().joinToString("") { "%02x".format(it) } == expected
+            // createInputStream closes its descriptor. Reopen the URI as well:
+            // an atomic replacement must not inherit verification of the old fd.
+            val current = resolver.openFileDescriptor(uri, "r")?.use { SourceStamp.read(it) }
+            if (wholeFile && current != stamp) return false
+            if (wholeFile && quiet && current != null) synchronized(verified) {
+                verified[key] = Verified(current, match)
+            }
+            return match
+        }
     }
 }

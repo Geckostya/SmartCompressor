@@ -55,6 +55,7 @@ class CompressionEngine(
     private var activeId: String? = null
     private var cancelledId: String? = null
     private var pollRunnable: Runnable? = null
+    private var lastVideoDecoder: String? = null
 
     /**
      * The suspended `runTransformer` call for the active job.
@@ -77,6 +78,17 @@ class CompressionEngine(
     private var preCancelledId: String? = null
 
     // ---- estimate ----------------------------------------------------------
+
+    /** Exact configured VIDEO targets, not measured output or container bitrate. */
+    fun plannedVideoBitrates(path: String): Map<String, Int> {
+        val info = MediaProbe.videoInfo(path)
+        fun bitrate(compact: Boolean): Int {
+            val config = CompressionConfig.fromMap(mapOf("codec" to "h264", "qualityPercent" to if (compact) 38 else 65))
+            val dimensions = SizeMath.targetDimensions(info["width"] as Int, info["height"] as Int, config)
+            return SizeMath.videoBitrateBps(config, info["durationMs"] as Long, info["bitrateKbps"] as Int, dimensions.second) / 1000
+        }
+        return mapOf("quality" to bitrate(false), "compact" to bitrate(true))
+    }
 
     fun estimate(path: String, config: CompressionConfig): Map<String, Any?> {
         val info = MediaProbe.videoInfo(path)
@@ -126,12 +138,15 @@ class CompressionEngine(
         var actualFrameRate: Double? = null
         var actualHasAudio: Boolean? = null
         var outDurationMs = durationMs
+        var videoEncoderName: String? = null
+        lastVideoDecoder = null
         try {
             val export = runTransformer(
                 id, buildEditedItem(path, config, srcW, srcH, tw, th), outFile, videoMime,
                 encoderSettings(config, videoMime, videoBps), platformColor, forceSoftware,
             )
             if (export.durationMs > 0) outDurationMs = export.durationMs
+            videoEncoderName = export.videoEncoderName
             if (export.videoFrameCount > 0 && export.durationMs > 0) {
                 actualFrameRate = export.videoFrameCount * 1000.0 / export.durationMs
             }
@@ -160,6 +175,12 @@ class CompressionEngine(
         )
         if (skipped) outFile.delete()
         return mapOf(
+            "videoEncoder" to videoEncoderName,
+            "videoDecoder" to lastVideoDecoder,
+            "encoderHardwareAccelerated" to videoEncoderName?.let { name ->
+                android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos
+                    .firstOrNull { it.name == name }?.let { codec -> EncoderUtil.isHardwareAccelerated(codec, videoMime) }
+            },
             "id" to id,
             "outputPath" to if (skipped) path else outFile.absolutePath,
             "originalSizeBytes" to originalSize,
@@ -279,6 +300,7 @@ class CompressionEngine(
                     )
                 }
                 val decoder = decoderDelegate.createForVideoDecoding(format, surface, requestSdrToneMapping)
+                lastVideoDecoder = decoder.name
                 // Bound the producer to a single unconsumed Surface frame.
                 // Some platform surfaces coalesce early frames even when the
                 // decoder requests allow-frame-drop=0. Backpressure preserves
@@ -381,6 +403,7 @@ class CompressionEngine(
                         mapOf(
                             "id" to id,
                             "progress" to fraction,
+                            "elapsedMsNative" to elapsedMs,
                             "estimatedRemainingMs" to
                                 if (fraction > 0.01) ((elapsedMs / fraction) - elapsedMs).toLong() else null,
                             "currentOutputBytes" to if (out.exists()) out.length() else null,

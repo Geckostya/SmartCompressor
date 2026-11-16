@@ -22,7 +22,10 @@ void main() {
   setUp(() async {
     root = await Directory.systemTemp.createTemp('sc-settings-screen-');
     ownedRoot = root.resolveSymbolicLinksSync();
-    stored = null;
+    stored = const AppPreferences(
+      keepPhotoMetadata: false,
+      keepVideoMetadata: false,
+    ).encode();
     writeError = false;
     infoUnavailable = false;
     calls = [];

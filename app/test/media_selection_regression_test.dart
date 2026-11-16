@@ -10,6 +10,7 @@ import 'package:smart_compressor/media_catalog.dart';
 import 'package:smart_compressor/media_picker_page.dart';
 import 'package:smart_compressor/companion_client.dart';
 import 'package:smart_compressor/media_limits.dart';
+import 'package:smart_compressor/media_viewer.dart';
 
 class HistoryCatalog extends MediaCatalog {
   bool same = true;
@@ -153,6 +154,7 @@ void main() {
                 'mime': 'image/jpeg',
               },
             );
+          case 'prepareMetadata':
           case 'stage':
             staged.add(call.arguments['uri'] as String);
             return {'mime': 'image/jpeg', 'bytes': 100, 'sha256': 'a' * 64};
@@ -263,6 +265,12 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final catalog = HistoryCatalog();
+      const viewer = MethodChannel('smartcompressor/viewer');
+      messenger.setMockMethodCallHandler(
+        viewer,
+        (_) async => throw PlatformException(code: 'access'),
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(viewer, null));
       final record = LocalItem({
         'id': 'a',
         'attempt': 'b',
@@ -293,10 +301,25 @@ void main() {
       await tester.pumpAndSettle();
       await tester.longPress(find.text('Original.jpg'));
       await tester.pumpAndSettle();
+      expect(find.byType(MediaViewerPage), findsOneWidget);
+      expect(
+        catalog.previews,
+        0,
+        reason: 'External launch requires its own explicit action',
+      );
+      await tester.tap(find.text('Во внешнем приложении'));
+      await tester.pumpAndSettle();
       expect(catalog.previews, 1);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(TextButton, 'Просмотр').first);
       await tester.pumpAndSettle();
+      expect(find.byType(MediaViewerPage), findsOneWidget);
+      await tester.tap(find.text('Во внешнем приложении'));
+      await tester.pumpAndSettle();
       expect(catalog.previews, 2);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('show-compressed')));
       await tester.pumpAndSettle();
       expect(

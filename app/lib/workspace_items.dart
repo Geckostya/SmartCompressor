@@ -1,9 +1,6 @@
 import 'local_jobs.dart';
 
 /// A queued item is already a job even before its first attempt is allocated.
-/// Failed selection and excluded inputs stay visible beside the selected files.
+/// Failures have their own section; an excluded input is no longer in intake.
 bool isSelectionItem(LocalItem item) =>
-    item.phase == LocalPhase.checking ||
-    item.phase == LocalPhase.ready ||
-    item.canExclude ||
-    item.excludedFromSelection;
+    item.phase == LocalPhase.checking || item.phase == LocalPhase.ready;

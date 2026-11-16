@@ -122,7 +122,7 @@ class _SettingsPageState extends State<SettingsPage>
         scrollable: true,
         title: const Text('Сбросить настройки сжатия?'),
         content: Text(
-          'Выберем «Качество» отдельно для фото и видео и удаление даты и геометки JPEG для новых запусков. Задания, сопряжение и медиа сохранятся. Фото: ${widget.settings.value.photoDestination.relative}; видео: ${widget.settings.value.videoDestination.relative}.',
+          'Выберем «Качество» и сохранение даты и геометки фото/видео для новых запусков. Рабочую копию по умолчанию выключим. Задания, сопряжение и медиа сохранятся. Фото: ${widget.settings.value.photoDestination.relative}; видео: ${widget.settings.value.videoDestination.relative}.',
         ),
         actions: [
           TextButton(
@@ -142,7 +142,9 @@ class _SettingsPageState extends State<SettingsPage>
       widget.settings.value.copyWith(
         photoCompact: false,
         videoCompact: false,
-        keepPhotoMetadata: false,
+        keepPhotoMetadata: true,
+        keepVideoMetadata: true,
+        copyBeforeCompression: false,
       ),
       reset: true,
     );
@@ -195,12 +197,16 @@ class _SettingsPageState extends State<SettingsPage>
       context,
       ids.length,
       allowClear: !jobs.busy,
+      hidden: jobs.hiddenItems,
     );
     if (!mounted) return;
     switch (action) {
       case HistoryAction.clear:
         await jobs.clearHistory(ids);
         if (jobs.error != null) _message(jobs.error!);
+      case HistoryAction.restore:
+        final selected = await showHistoryArchive(context, jobs.hiddenItems);
+        if (selected != null) await jobs.setHistoryHidden(selected, false);
       case HistoryAction.report:
         final report = await jobs.diagnosticReport();
         if (report != null && mounted) {
@@ -313,6 +319,37 @@ class _SettingsPageState extends State<SettingsPage>
                               )
                             : null,
                       ),
+                      SwitchListTile(
+                        key: const Key('default-video-metadata'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Сохранять дату и геометку видео'),
+                        value: settings.value.keepVideoMetadata,
+                        onChanged: settings.canEdit
+                            ? (value) => settings.save(
+                                settings.value.copyWith(
+                                  keepVideoMetadata: value,
+                                ),
+                              )
+                            : null,
+                      ),
+                      SwitchListTile(
+                        key: const Key('working-copy'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'Создавать рабочую копию перед сжатием',
+                        ),
+                        subtitle: const Text(
+                          'Занимает дополнительное место. Для неподдерживаемого прямого доступа предложим копию отдельно.',
+                        ),
+                        value: settings.value.copyBeforeCompression,
+                        onChanged: settings.canEdit
+                            ? (value) => settings.save(
+                                settings.value.copyWith(
+                                  copyBeforeCompression: value,
+                                ),
+                              )
+                            : null,
+                      ),
                       ExpansionTile(
                         tilePadding: EdgeInsets.zero,
                         title: const Text('О качестве и метаданных'),
@@ -347,6 +384,22 @@ class _SettingsPageState extends State<SettingsPage>
                       ),
                     ]),
                     _section('Сохранение', Icons.folder_outlined, [
+                      if (sdk is int && sdk >= 31)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Системный доступ к управлению медиа',
+                          ),
+                          subtitle: Text(
+                            info?['canManageMedia'] == true
+                                ? 'Включён. Оригиналы перемещаются только по вашему действию.'
+                                : 'Необязательно. Без него Android подтверждает корзину обычным запросом.',
+                          ),
+                          trailing: const Icon(Icons.open_in_new),
+                          onTap: nativeAction
+                              ? null
+                              : () => _native('openManageMediaSettings'),
+                        ),
                       Text(
                         'Фото',
                         style: Theme.of(context).textTheme.titleMedium,

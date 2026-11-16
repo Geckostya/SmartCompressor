@@ -19,12 +19,16 @@ import 'package:smart_compressor/job_history.dart';
 import 'package:smart_compressor/local_jobs.dart';
 import 'package:smart_compressor/main.dart';
 import 'package:smart_compressor/media_report_dialogs.dart';
+import 'package:smart_compressor/media_viewer.dart';
+
+import 'support/jpeg_fixture.dart';
 
 /// Current native-render evidence, synthetic states in an owned temporary root.
 /// No OS permissions, publication, external pairing or user storage is changed.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   const enabled = bool.fromEnvironment('SC_UI_REVIEW');
+  const onlyWidth = String.fromEnvironment('SC_UI_REVIEW_WIDTH');
   const channel = MethodChannel('smartcompressor/media');
   const progress = MethodChannel('smartcompressor/media/progress');
   const platform = MethodChannel('smartcompressor/companion');
@@ -43,10 +47,12 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
         final root = await Directory.systemTemp.createTemp('sc-all-screens-');
+        final previousHitPolicy = WidgetController.hitTestWarningShouldBeFatal;
+        WidgetController.hitTestWarningShouldBeFatal = true;
         final owned = root.resolveSymbolicLinksSync();
         final output = Directory(
           Platform.isAndroid
-              ? '/sdcard/Android/data/com.example.smart_compressor/files/sc-review/screen-audit'
+              ? '/data/user/0/com.example.smart_compressor/files/smartcompressor/queue-review/screen-audit'
               : 'build/verification/screen-audit-windows',
         );
         final boundary = GlobalKey();
@@ -54,6 +60,18 @@ void main() {
             '${Platform.operatingSystem}-${variant.$1.toInt()}-${variant.$3.toInt()}x';
         var infoFails = false;
         messenger.setMockMethodCallHandler(progress, (_) async => null);
+        const viewerChannel = MethodChannel('smartcompressor/viewer');
+        messenger.setMockMethodCallHandler(viewerChannel, (call) async {
+          final args = call.arguments as Map;
+          return switch (call.method) {
+            'open' =>
+              args['uri'] == 'content://review/missing'
+                  ? throw PlatformException(code: 'source_missing')
+                  : {'session': args['uri'], 'width': 64, 'height': 40},
+            'photo' => base64Decode(jpegQuadrantsBase64),
+            _ => null,
+          };
+        });
         messenger.setMockMethodCallHandler(
           channel,
           (call) async => switch (call.method) {
@@ -232,8 +250,71 @@ void main() {
                 find.byKey(const ValueKey('workspace-destination-1')),
               );
             }
+            if (phase == 'saved' || phase == 'failed') {
+              await settle();
+              // The previous state was captured at the bottom. PageStorage may
+              // restore that offset before this newly loaded job is painted.
+              for (final element in find.byType(Scrollable).evaluate()) {
+                final state =
+                    (element as StatefulElement).state as ScrollableState;
+                if (state.position.hasContentDimensions) {
+                  state.position.jumpTo(0);
+                }
+              }
+              await tester.pump();
+              await tester.scrollUntilVisible(
+                find.byKey(
+                  Key(phase == 'saved' ? 'jobs-saved' : 'jobs-failed'),
+                ),
+                80,
+                scrollable: find.byType(Scrollable).last,
+                maxScrolls: 12,
+              );
+              final tab = find.byKey(
+                Key(phase == 'saved' ? 'jobs-saved' : 'jobs-failed'),
+              );
+              await tester.ensureVisible(tab);
+              await tester.pumpAndSettle();
+              expect(tab.hitTestable(), findsOneWidget);
+              await tester.tap(tab);
+              await tester.pumpAndSettle();
+              expect(tester.widget<ChoiceChip>(tab).selected, true);
+            }
             await capture('job-$phase');
             await bottom('job-$phase');
+            await tester.pumpWidget(const SizedBox.shrink());
+          }
+          for (final missing in [false, true]) {
+            await tester.pumpWidget(
+              app(
+                MediaViewerPage(
+                  title: 'Сравнение',
+                  sources: [
+                    ViewerSource(
+                      uri: missing
+                          ? 'content://review/missing'
+                          : 'content://review/input',
+                      mime: 'image/jpeg',
+                      label: 'Оригинал',
+                    ),
+                    const ViewerSource(
+                      uri: 'content://review/output',
+                      mime: 'image/jpeg',
+                      label: 'Копия',
+                    ),
+                  ],
+                ),
+              ),
+            );
+            await settle();
+            await capture(
+              missing ? 'compare-missing-original' : 'compare-photo',
+            );
+            await tester.tap(find.byTooltip('Приблизить'));
+            await settle();
+            await capture(
+              missing ? 'compare-missing-zoom' : 'compare-photo-zoom',
+            );
             await tester.pumpWidget(const SizedBox.shrink());
           }
           await dialog(
@@ -364,10 +445,12 @@ void main() {
           await capture('settings-unavailable');
           await bottom('settings-unavailable');
         } finally {
+          WidgetController.hitTestWarningShouldBeFatal = previousHitPolicy;
           await tester.pumpWidget(const SizedBox.shrink());
           messenger.setMockMethodCallHandler(channel, null);
           messenger.setMockMethodCallHandler(progress, null);
           messenger.setMockMethodCallHandler(platform, null);
+          messenger.setMockMethodCallHandler(viewerChannel, null);
           await store.close();
           store.dispose();
           if (root.resolveSymbolicLinksSync() != owned) {
@@ -376,7 +459,9 @@ void main() {
           await root.delete(recursive: true);
         }
       },
-      skip: !enabled,
+      skip:
+          !enabled ||
+          (onlyWidth.isNotEmpty && onlyWidth != variant.$1.toInt().toString()),
       timeout: const Timeout(Duration(minutes: 5)),
     );
   }

@@ -234,6 +234,7 @@ void main() {
             }
             expect(args, {'multiple': false});
             return [photo('replacement.jpg')];
+          case 'prepareMetadata':
           case 'stage':
             final uri = args!['uri'] as String;
             staged.add(uri);
@@ -247,6 +248,13 @@ void main() {
               throw PlatformException(code: code, message: code);
             }
             return {'mime': 'image/jpeg', 'bytes': 10, 'sha256': 'a' * 64};
+          case 'prepareUse':
+            return {
+              'mime': 'image/jpeg',
+              'bytes': 10,
+              'sha256': 'a' * 64,
+              'sourceMode': 'direct',
+            };
           case 'release':
             released.add(args!['id'] as String);
             return null;
@@ -316,88 +324,71 @@ void main() {
     },
   );
 
-  test(
-    'unsupported local video size leaves the selected batch ready',
-    () async {
-      final root = await Directory.systemTemp.createTemp(
-        'sc-local-capability-',
-      );
-      final journal = File('${root.path}/jobs.jsonl');
-      final initial = [
-        {
-          'id': 'a' * 32,
-          'phase': 'ready',
-          'name': 'photo.jpg',
-          'mime': 'image/jpeg',
-          'uri': 'content://test/photo',
-        },
-        {
-          'id': 'b' * 32,
-          'phase': 'ready',
-          'name': '4k.mp4',
-          'mime': 'video/mp4',
-          'uri': 'content://test/video',
-          'width': 3840,
-          'height': 2160,
-        },
-      ].map(jsonEncode).join('\n');
-      await journal.writeAsString('$initial\n');
+  test('all-invalid video preflight records individual failure without starting encode', () async {
+    final root = await Directory.systemTemp.createTemp('sc-local-capability-');
+    final journal = File('${root.path}/jobs.jsonl');
+    final initial = [
+      {
+        'id': 'b' * 32,
+        'phase': 'ready',
+        'name': '4k.mp4',
+        'mime': 'video/mp4',
+        'uri': 'content://test/video',
+        'width': 3840,
+        'height': 2160,
+      },
+    ].map(jsonEncode).join('\n');
+    await journal.writeAsString('$initial\n');
 
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      const media = MethodChannel('smartcompressor/media');
-      const progress = MethodChannel('smartcompressor/media/progress');
-      final methods = <String>[];
-      messenger.setMockMethodCallHandler(progress, (_) async => null);
-      messenger.setMockMethodCallHandler(media, (call) async {
-        methods.add(call.method);
-        switch (call.method) {
-          case 'checkDestination':
-            return null;
-          case 'storageRoot':
-            return root.path;
-          case 'readPeer':
-            return null;
-          case 'checkLocalVideo':
-            expect(call.arguments, {'id': 'b' * 32});
-            throw PlatformException(
-              code: 'local_video_size_unsupported',
-              message: 'Выберите сжатие на ПК.',
-            );
-          default:
-            fail('Unexpected media operation: ${call.method}');
-        }
-      });
-      addTearDown(() {
-        messenger.setMockMethodCallHandler(media, null);
-        messenger.setMockMethodCallHandler(progress, null);
-        root.deleteSync(recursive: true);
-      });
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const media = MethodChannel('smartcompressor/media');
+    const progress = MethodChannel('smartcompressor/media/progress');
+    final methods = <String>[];
+    messenger.setMockMethodCallHandler(progress, (_) async => null);
+    messenger.setMockMethodCallHandler(media, (call) async {
+      methods.add(call.method);
+      switch (call.method) {
+        case 'checkDestination':
+          return null;
+        case 'storageRoot':
+          return root.path;
+        case 'readPeer':
+          return null;
+        case 'checkLocalVideo':
+          expect(call.arguments, {'id': 'b' * 32});
+          throw PlatformException(
+            code: 'local_video_size_unsupported',
+            message: 'Выберите сжатие на ПК.',
+          );
+        default:
+          fail('Unexpected media operation: ${call.method}');
+      }
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(media, null);
+      messenger.setMockMethodCallHandler(progress, null);
+      root.deleteSync(recursive: true);
+    });
 
-      final jobs = LocalJobs();
-      addTearDown(jobs.dispose);
-      await jobs.initialize();
-      methods.clear();
+    final jobs = LocalJobs();
+    addTearDown(jobs.dispose);
+    await jobs.initialize();
+    methods.clear();
 
-      await jobs.start(
-        photoCompact: false,
-        videoCompact: false,
-        keepPhotoMetadata: false,
-      );
+    await jobs.start(
+      photoCompact: false,
+      videoCompact: false,
+      keepPhotoMetadata: false,
+    );
 
-      expect(methods, [
-        'checkDestination',
-        'checkDestination',
-        'checkLocalVideo',
-      ]);
-      expect(jobs.error, '4k.mp4\nВыберите сжатие на ПК.');
-      expect(jobs.items.map((item) => item.phase), [
-        LocalPhase.ready,
-        LocalPhase.ready,
-      ]);
-      expect(await journal.readAsString(), '$initial\n');
-    },
-  );
+    expect(methods, ['checkDestination', 'checkLocalVideo']);
+    expect(jobs.error, isNull);
+    expect(jobs.items.map((item) => item.phase), [LocalPhase.failed]);
+    expect(jobs.items.single.data['errorCode'], 'local_video_size_unsupported');
+    expect(jobs.items.single.data['error'], 'Выберите сжатие на ПК.');
+    expect(await journal.readAsString(), isNot('$initial\n'));
+  });
 
   test(
     'photo comparison checks both digests and uses the current copy URI',
@@ -709,6 +700,7 @@ void main() {
                   : [
                       {'uri': candidate, 'name': 'file.jpg'},
                     ];
+            case 'prepareMetadata':
             case 'stage':
               final args = call.arguments as Map;
               expect(args['uri'], candidate);
@@ -943,6 +935,7 @@ void main() {
               'sourceSha256': sourceHash,
               'countFrames': true,
               'keepPhotoMetadata': false,
+              'keepVideoMetadata': false,
             });
             steps.add('reject');
             throw PlatformException(code: 'publication_invalid');
@@ -1002,12 +995,19 @@ void main() {
             for (final uri in uris)
               {'uri': uri, 'name': '${uri.split('/').last}.jpg'},
           ];
+        case 'prepareMetadata':
         case 'stage':
           final entry = jsonDecode((await journal.readAsLines()).first) as Map;
           expect((entry['items'] as List).map((row) => row['uri']), uris);
           return {'mime': 'image/jpeg', 'sha256': 'a' * 64, 'bytes': 20};
+        case 'prepareUse':
+          return {
+            'mime': 'image/jpeg',
+            'sha256': 'a' * 64,
+            'bytes': 20,
+            'sourceMode': 'direct',
+          };
         case 'beginForegroundWork':
-          beforeLaunch = await journal.readAsLines();
           return true;
         case 'encode':
           launchEntry ??= (await journal.readAsLines())[beforeLaunch!.length];
@@ -1038,6 +1038,7 @@ void main() {
       LocalPhase.ready,
       LocalPhase.ready,
     ]);
+    beforeLaunch = await journal.readAsLines();
     await jobs.start(
       photoCompact: true,
       videoCompact: true,
@@ -1048,7 +1049,7 @@ void main() {
       LocalPhase.review,
     ]);
 
-    final prior = '${beforeLaunch!.join('\n')}\n';
+    final prior = '${beforeLaunch.join('\n')}\n';
     final cut = launchEntry!.indexOf('},{') + 2;
     expect(cut, greaterThan(2));
     await journal.writeAsString(prior + launchEntry!.substring(0, cut));

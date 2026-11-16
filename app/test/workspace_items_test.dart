@@ -13,22 +13,18 @@ void main() {
       });
       expect(
         isSelectionItem(item),
-        [
-          LocalPhase.checking,
-          LocalPhase.ready,
-          LocalPhase.skipped,
-        ].contains(phase),
+        [LocalPhase.checking, LocalPhase.ready].contains(phase),
         reason: phase.name,
       );
     }
   });
 
-  test('selection failures and explicit exclusions remain in selection', () {
+  test('selection failures and exclusions leave the intake without erasing history', () {
     expect(
       isSelectionItem(
         const LocalItem({'phase': 'failed', 'failedAt': 'checking'}),
       ),
-      isTrue,
+      isFalse,
     );
     expect(
       isSelectionItem(

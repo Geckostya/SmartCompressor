@@ -11,7 +11,10 @@ class AppPreferences {
   const AppPreferences({
     this.photoCompact = false,
     this.videoCompact = false,
-    this.keepPhotoMetadata = false,
+    this.keepPhotoMetadata = true,
+    this.keepVideoMetadata = true,
+    this.copyBeforeCompression = false,
+    this.showCompressed = false,
     this.photoDestination = GalleryDestination.photos,
     this.videoDestination = GalleryDestination.videos,
   });
@@ -19,17 +22,24 @@ class AppPreferences {
   final bool photoCompact;
   final bool videoCompact;
   final bool keepPhotoMetadata;
+  final bool keepVideoMetadata;
+  final bool copyBeforeCompression;
+  final bool showCompressed;
   final GalleryDestination photoDestination;
   final GalleryDestination videoDestination;
 
   factory AppPreferences.decode(String text) {
     final data = jsonDecode(text);
     if (data is! Map ||
-        (data['schema'] != 1 && data['schema'] != 2) ||
+        !const {1, 2, 3}.contains(data['schema']) ||
         data['keepPhotoMetadata'] is! bool ||
         (data['schema'] == 1 && data['compact'] is! bool) ||
-        (data['schema'] == 2 &&
+        (data['schema'] != 1 &&
             (data['photoCompact'] is! bool || data['videoCompact'] is! bool)) ||
+        (data['schema'] == 3 &&
+            (data['keepVideoMetadata'] is! bool ||
+                data['copyBeforeCompression'] is! bool ||
+                data['showCompressed'] is! bool)) ||
         (data.containsKey('photoDestination') &&
             data['photoDestination'] is! Map) ||
         (data.containsKey('videoDestination') &&
@@ -41,6 +51,17 @@ class AppPreferences {
       photoCompact: (legacy ? data['compact'] : data['photoCompact']) as bool,
       videoCompact: (legacy ? data['compact'] : data['videoCompact']) as bool,
       keepPhotoMetadata: data['keepPhotoMetadata'] as bool,
+      // Existing photo false is authoritative, even if it was the old default.
+      // Older schemas had no video-preservation or gallery preference to migrate.
+      keepVideoMetadata: data['schema'] == 3
+          ? data['keepVideoMetadata'] as bool
+          : true,
+      copyBeforeCompression: data['schema'] == 3
+          ? data['copyBeforeCompression'] as bool
+          : false,
+      showCompressed: data['schema'] == 3
+          ? data['showCompressed'] as bool
+          : false,
       photoDestination: GalleryDestination.fromJson(
         data['photoDestination'],
         mime: 'image/jpeg',
@@ -56,10 +77,13 @@ class AppPreferences {
     photoDestination.validateFor('image/jpeg');
     videoDestination.validateFor('video/mp4');
     return jsonEncode({
-      'schema': 2,
+      'schema': 3,
       'photoCompact': photoCompact,
       'videoCompact': videoCompact,
       'keepPhotoMetadata': keepPhotoMetadata,
+      'keepVideoMetadata': keepVideoMetadata,
+      'copyBeforeCompression': copyBeforeCompression,
+      'showCompressed': showCompressed,
       'photoDestination': photoDestination.toJson(),
       'videoDestination': videoDestination.toJson(),
     });
@@ -69,12 +93,18 @@ class AppPreferences {
     bool? photoCompact,
     bool? videoCompact,
     bool? keepPhotoMetadata,
+    bool? keepVideoMetadata,
+    bool? copyBeforeCompression,
+    bool? showCompressed,
     GalleryDestination? photoDestination,
     GalleryDestination? videoDestination,
   }) => AppPreferences(
     photoCompact: photoCompact ?? this.photoCompact,
     videoCompact: videoCompact ?? this.videoCompact,
     keepPhotoMetadata: keepPhotoMetadata ?? this.keepPhotoMetadata,
+    keepVideoMetadata: keepVideoMetadata ?? this.keepVideoMetadata,
+    copyBeforeCompression: copyBeforeCompression ?? this.copyBeforeCompression,
+    showCompressed: showCompressed ?? this.showCompressed,
     photoDestination: photoDestination ?? this.photoDestination,
     videoDestination: videoDestination ?? this.videoDestination,
   );

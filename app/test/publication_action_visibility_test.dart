@@ -85,6 +85,15 @@ void main() {
         }
         await tester.tap(find.byKey(const ValueKey('workspace-destination-1')));
         await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('jobs-failed')),
+          120,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(find.byKey(const Key('jobs-failed')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('jobs-failed')));
+        await tester.pumpAndSettle();
         final action = find.byKey(ValueKey('change-destination-$id'));
         for (
           var i = 0;

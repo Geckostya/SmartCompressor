@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 
 /// Keep bridge messages small without limiting the user's selection. Validate
-/// the entire selection before staging any file; never silently truncate it.
+/// bridge identity before staging; native per-file errors remain individual rows.
 Future<List<Map<String, Object?>>> resolveCatalogSelection(
   MethodChannel channel,
   List<String> uris, {
@@ -28,7 +28,11 @@ Future<List<Map<String, Object?>>> resolveCatalogSelection(
         'Выбранные файлы изменились. Откройте выбор снова.',
       );
     }
-    result.addAll(rows.map((row) => (row! as Map).cast<String, Object?>()));
+    final indexed = {
+      for (final row in rows)
+        (row! as Map)['uri']: (row as Map).cast<String, Object?>(),
+    };
+    result.addAll(batch.map((uri) => indexed[uri]!));
   }
   return result;
 }

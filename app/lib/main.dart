@@ -12,11 +12,15 @@ import 'settings_page.dart';
 import 'companion_workspace.dart';
 import 'history_dialogs.dart';
 import 'local_jobs.dart';
+import 'queue_progress.dart';
 import 'media_profile_choice.dart';
 import 'media_report_dialogs.dart';
 import 'media_catalog.dart';
 import 'media_picker_page.dart';
+import 'media_viewer.dart';
 import 'selection_thumbnail_view.dart';
+import 'saved_result_card.dart';
+import 'saved_media_access.dart';
 import 'companion_client.dart' show CompanionInvitation;
 import 'device_identity_dialogs.dart';
 
@@ -70,31 +74,45 @@ class LocalWorkspace extends StatefulWidget {
   State<LocalWorkspace> createState() => _LocalWorkspaceState();
 }
 
-class _LocalWorkspaceState extends State<LocalWorkspace> {
+class _LocalWorkspaceState extends State<LocalWorkspace>
+    with WidgetsBindingObserver {
   late final LocalJobs jobs;
   late final AppSettings settings;
   late final Listenable changes;
   bool get keepPhotoMetadata => settings.value.keepPhotoMetadata;
   bool _reviewingLaunch = false;
   int _section = 0;
+  int _jobSection = 0; // Runnable/awaiting action, saved, failed.
   Set<String>? _launchIds;
 
   Future<void> _pickMedia() async {
-    if (jobs.busy) return;
+    if (!jobs.canSelect || !settings.ready) return;
+    if (Platform.isAndroid &&
+        (settings.value.keepPhotoMetadata ||
+            settings.value.keepVideoMetadata)) {
+      await jobs.requestMediaLocation();
+      if (!mounted || !jobs.canSelect) return;
+    }
     final selection = await Navigator.of(context).push<MediaPickerResult>(
       MaterialPageRoute(
-        builder: (_) =>
-            MediaPickerPage(history: catalogHistory(jobs.visibleItems)),
+        builder: (_) => MediaPickerPage(
+          history: catalogHistory(jobs.items),
+          initialShowCompressed: settings.value.showCompressed,
+          onShowCompressedChanged: (value) =>
+              settings.save(settings.value.copyWith(showCompressed: value)),
+        ),
       ),
     );
-    if (!mounted || selection == null || jobs.busy) return;
+    if (!mounted || selection == null || !jobs.canSelect) return;
     if (selection.systemPicker) {
       await jobs.select();
     } else if (selection.entries.isNotEmpty) {
       await jobs.selectCatalog(
         selection.entries.map((entry) => entry.uri).toList(),
+        names: {for (final entry in selection.entries) entry.uri: entry.name},
       );
     }
+    if (mounted && _section == 1) setState(() => _section = 0);
   }
 
   void _showStartedJobs() {
@@ -104,15 +122,30 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
       (item) => ids.contains(item.id) && !isSelectionItem(item),
     )) {
       _launchIds = null;
-      if (_section == 0) setState(() => _section = 1);
+      if (_section == 0) {
+        final launched = jobs.items.where((item) => ids.contains(item.id));
+        setState(() {
+          _section = 1;
+          _jobSection =
+              launched.any(
+                (item) => item.interrupted || item.phase == LocalPhase.review,
+              )
+              ? 0
+              : launched.any((item) => item.phase == LocalPhase.failed)
+              ? 2
+              : 1;
+        });
+      }
     }
   }
 
-  bool get canConfigure => !jobs.busy && settings.canEdit && !_reviewingLaunch;
+  bool get canConfigure =>
+      jobs.canEnqueue && settings.canEdit && !_reviewingLaunch;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     jobs = LocalJobs();
     jobs.addListener(_showStartedJobs);
     settings = AppSettings();
@@ -123,10 +156,18 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     jobs.removeListener(_showStartedJobs);
     jobs.dispose();
     settings.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(jobs.refreshSavedAccess(jobs.visibleItems, force: true));
+    }
   }
 
   Future<void> _settings() async {
@@ -159,6 +200,9 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
             selection.any((item) => item.mime == 'image/jpeg'),
         photoDestination: preferences.photoDestination,
         videoDestination: preferences.videoDestination,
+        keepVideoMetadata: preferences.keepVideoMetadata,
+        copyBeforeCompression: preferences.copyBeforeCompression,
+        waitForCompletion: false,
         onComputer: onComputer,
         expectedReadyIds: selection.map((item) => item.id).toSet(),
       );
@@ -182,6 +226,31 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
           ? settings.value.copyWith(photoDestination: selected)
           : settings.value.copyWith(videoDestination: selected),
     );
+  }
+
+  Future<void> _retryWithoutMetadata(LocalItem item) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Повторить без даты и GPS?'),
+        content: Text(
+          '${item.name}\nДата съёмки и геометка не попадут в новую копию. Это решение только для этого файла; общие настройки и остальные задания сохранятся.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Назад'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Повторить без метаданных'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await jobs.retry(item, discardMetadata: true);
+    }
   }
 
   @override
@@ -237,221 +306,343 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
               }
               if (_section == 2) return _computers(context);
               final allItems = jobs.visibleItems;
+              final allJobs = allItems
+                  .where(
+                    (item) =>
+                        !isSelectionItem(item) && !item.excludedFromSelection,
+                  )
+                  .toList();
               final items = allItems
                   .where(
                     (item) => _section == 0
                         ? isSelectionItem(item)
-                        : !isSelectionItem(item),
+                        : !isSelectionItem(item) &&
+                              (_jobSection == 1
+                                  ? item.phase == LocalPhase.saved
+                                  : _jobSection == 2
+                                  ? item.phase == LocalPhase.failed
+                                  : item.phase != LocalPhase.saved &&
+                                        item.phase != LocalPhase.failed &&
+                                        item.phase != LocalPhase.cancelled &&
+                                        item.phase != LocalPhase.skipped),
                   )
                   .toList();
+              if (_section == 1) {
+                items.sort(
+                  (a, b) => _jobSection == 1
+                      ? jobs.completedOrder(b).compareTo(jobs.completedOrder(a))
+                      : (a.data['queueOrder'] as int? ?? 0).compareTo(
+                          b.data['queueOrder'] as int? ?? 0,
+                        ),
+                );
+              }
               final ready = items.where(
                 (item) => item.phase == LocalPhase.ready,
               );
               final hasPhotos = ready.any((item) => item.mime == 'image/jpeg');
               final hasVideo = ready.any((item) => item.mime == 'video/mp4');
-              final keepMetadata = hasPhotos && keepPhotoMetadata;
+              final keepMetadata =
+                  hasPhotos && keepPhotoMetadata ||
+                  hasVideo && settings.value.keepVideoMetadata;
               return LayoutBuilder(
-                builder: (context, size) => Align(
-                  alignment: Alignment.topCenter,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1192),
-                    child: ListView(
-                      key: PageStorageKey('workspace-$_section'),
-                      padding: EdgeInsets.symmetric(
-                        horizontal: size.maxWidth <= 750 ? 15 : 32,
-                        vertical: 12,
-                      ),
-                      children: [
-                        if (_section == 1)
-                          _summary(context, items)
-                        else ...[
-                          const Text('Оригиналы останутся на месте.'),
-                        ],
-                        if (!settings.ready || settings.error != null) ...[
-                          const SizedBox(height: 8),
-                          Semantics(
-                            liveRegion: true,
-                            child: Text(settings.error ?? 'Читаем настройки'),
+                builder: (context, size) {
+                  final pinnedPick =
+                      Theme.of(context).platform == TargetPlatform.android;
+                  final horizontalPadding = size.maxWidth <= 750 ? 15.0 : 32.0;
+                  final content = ListView(
+                    key: PageStorageKey('workspace-$_section'),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: size.maxWidth <= 750 ? 15 : 32,
+                      vertical: 12,
+                    ),
+                    children: [
+                      if (_section == 1)
+                        _summary(
+                          context,
+                          jobs.queueItems.isNotEmpty
+                              ? jobs.queueItems
+                              : allJobs,
+                        )
+                      else ...[
+                        const Text('Оригиналы останутся на месте.'),
+                      ],
+                      if (!settings.ready || settings.error != null) ...[
+                        const SizedBox(height: 8),
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(settings.error ?? 'Читаем настройки'),
+                        ),
+                        if (!settings.ready && !settings.working)
+                          TextButton(
+                            onPressed: _settings,
+                            child: const Text('Открыть настройки'),
                           ),
-                          if (!settings.ready && !settings.working)
-                            TextButton(
-                              onPressed: _settings,
-                              child: const Text('Открыть настройки'),
+                      ],
+                      const SizedBox(height: 18),
+                      if (_section == 1)
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            ChoiceChip(
+                              key: const Key('jobs-pending'),
+                              label: Text(
+                                'Очередь (${allJobs.where((job) => job.interrupted || job.phase == LocalPhase.review).length})',
+                              ),
+                              selected: _jobSection == 0,
+                              onSelected: (_) =>
+                                  setState(() => _jobSection = 0),
+                            ),
+                            ChoiceChip(
+                              key: const Key('jobs-saved'),
+                              label: Text(
+                                'Готовые (${allJobs.where((job) => job.phase == LocalPhase.saved).length})',
+                              ),
+                              selected: _jobSection == 1,
+                              onSelected: (_) =>
+                                  setState(() => _jobSection = 1),
+                            ),
+                            ChoiceChip(
+                              key: const Key('jobs-failed'),
+                              label: Text(
+                                'Не удалось (${allJobs.where((job) => job.phase == LocalPhase.failed).length})',
+                              ),
+                              selected: _jobSection == 2,
+                              onSelected: (_) =>
+                                  setState(() => _jobSection = 2),
+                            ),
+                          ],
+                        ),
+                      if (_section == 0 && jobs.queueRunning)
+                        const Text(
+                          'Очередь работает. Подтверждённые новые файлы добавятся в конец.',
+                        ),
+                      if (_section == 0 &&
+                          allJobs.any((job) => job.phase == LocalPhase.failed))
+                        TextButton.icon(
+                          onPressed: () => setState(() {
+                            _section = 1;
+                            _jobSection = 2;
+                          }),
+                          icon: const Icon(Icons.error_outline),
+                          label: Text(
+                            'Не удалось (${allJobs.where((job) => job.phase == LocalPhase.failed).length})',
+                          ),
+                        ),
+                      if (jobs.error case final error?) ...[
+                        Semantics(liveRegion: true, child: Text(error)),
+                        const SizedBox(height: 12),
+                      ],
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          if (!pinnedPick) _pickButton(),
+                          if (_section == 1)
+                            TextButton.icon(
+                              onPressed: jobs.canReadHistory ? _history : null,
+                              icon: const Icon(Icons.history),
+                              label: const Text('История'),
+                            ),
+                          if (jobs.needsResume &&
+                              !jobs.busy &&
+                              (_section == 1 ||
+                                  items.any((item) => item.interrupted)))
+                            OutlinedButton(
+                              onPressed: jobs.resume,
+                              child: Text(
+                                items.any(
+                                      (item) =>
+                                          item.phase ==
+                                              LocalPhase.cancelPending ||
+                                          item.receiptPending,
+                                    )
+                                    ? 'Сверить с ПК'
+                                    : 'Сверить и продолжить',
+                              ),
+                            ),
+                          if (jobs.canCancel &&
+                              (_section == 1 ||
+                                  items.any(
+                                    (item) => item.id == jobs.activeId,
+                                  )))
+                            OutlinedButton(
+                              onPressed: _confirmCancel,
+                              child: const Text('Отменить очередь'),
+                            ),
+                          if (jobs.canCancelSelection && _section == 0)
+                            OutlinedButton(
+                              onPressed: jobs.cancelSelection,
+                              child: const Text('Отменить добавление'),
+                            ),
+                          if (_section == 1 &&
+                              items
+                                      .where((item) => item.canReviewOriginal)
+                                      .length >
+                                  1)
+                            OutlinedButton(
+                              onPressed: () => _reviewOriginals(
+                                items
+                                    .where((item) => item.canReviewOriginal)
+                                    .toList(),
+                              ),
+                              child: const Text(
+                                'Выбрать оригиналы для корзины',
+                              ),
                             ),
                         ],
+                      ),
+                      if (items.isEmpty) ...[
                         const SizedBox(height: 18),
-                        if (jobs.error case final error?) ...[
-                          Semantics(liveRegion: true, child: Text(error)),
-                          const SizedBox(height: 12),
+                        Text(
+                          jobs.busy
+                              ? 'Открываем хранилище или ждём выбора файлов'
+                              : _section == 1 && _jobSection == 1
+                              ? 'Сохранённых результатов пока нет.'
+                              : _section == 1 && _jobSection == 2
+                              ? 'Ошибок нет.'
+                              : _section == 1
+                              ? 'Пока нет заданий. Выберите файлы в разделе «Сжать».'
+                              : 'JPEG · MP4',
+                        ),
+                      ],
+                      if (ready.isNotEmpty) ...[
+                        const SizedBox(height: 18),
+                        ExpansionTile(
+                          key: const PageStorageKey('compression-options'),
+                          title: const Text('Параметры сжатия'),
+                          subtitle: const Text(
+                            'Качество, метаданные и место сохранения',
+                          ),
+                          childrenPadding: const EdgeInsets.only(bottom: 12),
+                          children: [
+                            _profile(
+                              context,
+                              hasPhotos: hasPhotos,
+                              hasVideo: hasVideo,
+                            ),
+                          ],
+                        ),
+                        if (jobs.computer != null &&
+                            !keepMetadata &&
+                            hasVideo) ...[
+                          const SizedBox(height: 8),
+                          const Text(
+                            'На ПК переменная частота кадров может стать постоянной.',
+                          ),
                         ],
+                        const SizedBox(height: 12),
                         Wrap(
                           spacing: 10,
                           runSpacing: 10,
                           children: [
-                            if (_section == 0)
-                              FilledButton.icon(
-                                key: const Key('pick-media'),
-                                onPressed: jobs.busy ? null : _pickMedia,
-                                icon: const Icon(Icons.add),
-                                label: const Text('Выбрать файлы'),
+                            FilledButton(
+                              key: const Key('start-local'),
+                              onPressed: !canConfigure
+                                  ? null
+                                  : () => _start(false),
+                              child: Text(
+                                'Сжать на телефоне (${ready.length})',
                               ),
-                            if (_section == 1)
-                              TextButton.icon(
-                                onPressed: jobs.canReadHistory
-                                    ? _history
-                                    : null,
-                                icon: const Icon(Icons.history),
-                                label: const Text('История'),
-                              ),
-                            if (jobs.needsResume &&
-                                !jobs.busy &&
-                                (_section == 1 ||
-                                    items.any((item) => item.interrupted)))
+                            ),
+                            if (jobs.computer != null)
                               OutlinedButton(
-                                onPressed: jobs.resume,
-                                child: Text(
-                                  items.any(
-                                        (item) =>
-                                            item.phase ==
-                                                LocalPhase.cancelPending ||
-                                            item.receiptPending,
-                                      )
-                                      ? 'Сверить с ПК'
-                                      : 'Сверить и продолжить',
-                                ),
-                              ),
-                            if (jobs.canCancel &&
-                                (_section == 1 ||
-                                    items.any(
-                                      (item) => item.id == jobs.activeId,
-                                    )))
-                              OutlinedButton(
-                                onPressed: _confirmCancel,
-                                child: const Text('Отменить очередь'),
-                              ),
-                            if (_section == 1 &&
-                                items
-                                        .where((item) => item.canReviewOriginal)
-                                        .length >
-                                    1)
-                              OutlinedButton(
-                                onPressed: jobs.busy
+                                key: const Key('start-computer'),
+                                onPressed: !canConfigure || keepMetadata
                                     ? null
-                                    : () => _reviewOriginals(
-                                        items
-                                            .where(
-                                              (item) => item.canReviewOriginal,
-                                            )
-                                            .toList(),
-                                      ),
-                                child: const Text(
-                                  'Выбрать оригиналы для корзины',
-                                ),
+                                    : () => _start(true),
+                                child: Text('Сжать на ПК (${ready.length})'),
                               ),
                           ],
                         ),
-                        if (items.isEmpty) ...[
-                          const SizedBox(height: 18),
-                          Text(
-                            jobs.busy
-                                ? 'Открываем хранилище или ждём выбора файлов'
-                                : _section == 1
-                                ? 'Пока нет заданий. Выберите файлы в разделе «Сжать».'
-                                : 'JPEG · MP4',
+                        if (jobs.computer != null && keepMetadata)
+                          const Text(
+                            'Для сжатия на ПК отключите сохранение даты и геометки.',
                           ),
-                        ],
-                        if (ready.isNotEmpty) ...[
-                          const SizedBox(height: 18),
-                          ExpansionTile(
-                            key: const PageStorageKey('compression-options'),
-                            title: const Text('Параметры сжатия'),
-                            subtitle: const Text(
-                              'Качество, метаданные и место сохранения',
-                            ),
-                            childrenPadding: const EdgeInsets.only(bottom: 12),
-                            children: [
-                              _profile(
-                                context,
-                                hasPhotos: hasPhotos,
-                                hasVideo: hasVideo,
-                              ),
-                            ],
-                          ),
-                          if (jobs.computer != null &&
-                              !keepMetadata &&
-                              hasVideo) ...[
-                            const SizedBox(height: 8),
-                            const Text(
-                              'На ПК переменная частота кадров может стать постоянной.',
-                            ),
-                          ],
-                          const SizedBox(height: 12),
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 10,
-                            children: [
-                              FilledButton(
-                                key: const Key('start-local'),
-                                onPressed: !canConfigure
-                                    ? null
-                                    : () => _start(false),
-                                child: Text(
-                                  'Сжать на телефоне (${ready.length})',
-                                ),
-                              ),
-                              if (jobs.computer != null)
-                                OutlinedButton(
-                                  key: const Key('start-computer'),
-                                  onPressed: !canConfigure || keepMetadata
-                                      ? null
-                                      : () => _start(true),
-                                  child: Text('Сжать на ПК (${ready.length})'),
-                                ),
-                            ],
-                          ),
-                          if (jobs.computer != null && keepMetadata)
-                            const Text(
-                              'Для сжатия на ПК отключите сохранение даты и геометки.',
-                            ),
-                        ],
-                        const SizedBox(height: 12),
-                        LayoutBuilder(
-                          builder: (context, bounds) {
-                            final columns =
-                                bounds.maxWidth >= 900 &&
-                                    MediaQuery.textScalerOf(context)
-                                            .scale(14) <=
-                                        20
-                                ? 3
-                                : bounds.maxWidth >= 650
-                                ? 2
-                                : 1;
-                            final width =
-                                (bounds.maxWidth - 12 * (columns - 1)) /
-                                columns;
-                            return Wrap(
-                              spacing: 12,
-                              runSpacing: 12,
-                              children: [
-                                for (final item in items)
-                                  SizedBox(
-                                    width: width,
-                                    child: _item(context, item),
-                                  ),
-                              ],
-                            );
-                          },
-                        ),
                       ],
+                      const SizedBox(height: 12),
+                      LayoutBuilder(
+                        builder: (context, bounds) {
+                          final columns =
+                              bounds.maxWidth >= 900 &&
+                                  MediaQuery.textScalerOf(context).scale(14) <=
+                                      20
+                              ? 3
+                              : bounds.maxWidth >= 650
+                              ? 2
+                              : 1;
+                          final width =
+                              (bounds.maxWidth - 12 * (columns - 1)) / columns;
+                          return Wrap(
+                            spacing: 12,
+                            runSpacing: 12,
+                            children: [
+                              for (final item in items)
+                                SizedBox(
+                                  width: width,
+                                  child: _item(context, item),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                  );
+                  return Align(
+                    alignment: Alignment.topCenter,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1192),
+                      child: pinnedPick
+                          ? Column(
+                              children: [
+                                Expanded(child: content),
+                                DecoratedBox(
+                                  key: const Key('pick-media-footer'),
+                                  decoration: BoxDecoration(
+                                    border: Border(
+                                      top: BorderSide(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .outlineVariant,
+                                      ),
+                                    ),
+                                  ),
+                                  child: Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: horizontalPadding,
+                                      vertical: 12,
+                                    ),
+                                    child: SizedBox(
+                                      width: double.infinity,
+                                      child: _pickButton(pinned: true),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : content,
                     ),
-                  ),
-                ),
+                  );
+                },
               );
             },
           ),
         ),
       ),
     ),
+  );
+
+  Widget _pickButton({bool pinned = false}) => FilledButton.icon(
+    key: const Key('pick-media'),
+    onPressed: jobs.canSelect && settings.ready ? _pickMedia : null,
+    style: pinned
+        ? FilledButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          )
+        : null,
+    icon: const Icon(Icons.add),
+    label: Text(_section == 1 ? 'Добавить файлы' : 'Выбрать файлы'),
   );
 
   Widget _computers(BuildContext context) => ListView(
@@ -482,12 +673,22 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
     ],
   );
 
+  static String _eta(Duration remaining) {
+    final seconds = remaining.inSeconds;
+    return seconds >= 3600
+        ? '${(seconds / 3600).ceil()} ч'
+        : seconds >= 60
+        ? '${(seconds / 60).ceil()} мин'
+        : '${seconds.clamp(1, 59)} с';
+  }
+
   Widget _summary(BuildContext context, List<LocalItem> items) {
+    final overall = jobs.overallProgress;
     final saved = items.where((item) => item.phase == LocalPhase.saved);
     final failed = items
         .where((item) => item.phase == LocalPhase.failed)
         .length;
-    final excluded = items.where((item) => item.excludedFromSelection).length;
+    final pending = items.where((item) => !item.processingTerminal).length;
     final trashed = saved
         .where((item) => item.originalState == 'trashed')
         .length;
@@ -521,17 +722,48 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
             ),
             const SizedBox(height: 8),
             Text('Файлов: ${items.length}  ·  Сохранено: ${saved.length}'),
-            if (failed > 0 || excluded > 0)
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  [
-                    'Готово ${items.where((item) => item.phase == LocalPhase.ready).length}',
-                    if (failed > 0) 'Требуют действия $failed',
-                    if (excluded > 0) 'Исключено $excluded',
-                  ].join('  ·  '),
-                ),
+            if (pending > 0 || failed > 0)
+              Text('В работе и ожидании: $pending  ·  Не удалось: $failed'),
+            if (jobs.queueItems.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              LinearProgressIndicator(
+                value: overall.fraction,
+                minHeight: 8,
+                semanticsLabel: overall.scope == QueueEstimateScope.pipeline
+                    ? 'Общий прогресс очереди'
+                    : overall.scope == QueueEstimateScope.encodingQueue
+                    ? 'Сжатие видео в очереди'
+                    : 'Сжатие текущего видео',
+                semanticsValue: overall.fraction == null
+                    ? null
+                    : '${(overall.fraction! * 100).round()}%',
               ),
+              const SizedBox(height: 8),
+              Text(
+                !jobs.queueRunning &&
+                        jobs.queueItems.any((item) => !item.processingTerminal)
+                    ? 'Очередь остановлена'
+                    : overall.remaining == null
+                    ? overall.stalled
+                          ? 'Ожидаем прогресс'
+                          : 'Оцениваем время'
+                    : overall.remaining == Duration.zero
+                    ? jobs.queueItems.every(
+                            (item) => item.phase == LocalPhase.saved,
+                          )
+                          ? 'Очередь сохранена'
+                          : 'Обработка завершена'
+                    : '${overall.initial ? 'Начальная оценка · ' : ''}${overall.scope == QueueEstimateScope.pipeline
+                          ? 'Осталось'
+                          : overall.scope == QueueEstimateScope.encodingQueue
+                          ? 'Сжатие очереди:'
+                          : 'Сжатие видео:'} примерно ${_eta(overall.remaining!)}',
+              ),
+              if (jobs.queueRunning &&
+                  overall.scope != QueueEstimateScope.pipeline)
+                const Text('Проверка и сохранение — после сжатия.'),
+              if (jobs.queueRunning) Text(jobs.progressStage),
+            ],
             if (saved.isNotEmpty) Text('Разница размеров: $differenceLabel.'),
             if (measured.length < saved.length)
               Text(
@@ -586,6 +818,17 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                     settings.value.copyWith(videoCompact: value),
                   ),
           ),
+        if (hasVideo)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Сохранить дату и GPS видео'),
+            value: settings.value.keepVideoMetadata,
+            onChanged: !canConfigure
+                ? null
+                : (value) => settings.save(
+                    settings.value.copyWith(keepVideoMetadata: value),
+                  ),
+          ),
         KeyedSubtree(
           key: const Key('photo-metadata-options'),
           child: MediaQuery.disableAnimationsOf(context)
@@ -627,7 +870,16 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
   }
 
   Widget _item(BuildContext context, LocalItem item) {
+    if (item.phase == LocalPhase.saved) {
+      return SavedResultCard(
+        key: ValueKey(item.id),
+        item: item,
+        jobs: jobs,
+        onAction: (action) => unawaited(_savedAction(item, action)),
+      );
+    }
     final active = jobs.busy && jobs.activeId == item.id;
+    final fileBusy = jobs.itemBusy(item);
     final status =
         !jobs.busy &&
             item.interrupted &&
@@ -635,7 +887,8 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
             item.phase != LocalPhase.cancelPending
         ? 'Требуется сверка'
         : switch (item.phase) {
-            LocalPhase.checking => 'Проверка файла',
+            LocalPhase.checking =>
+              jobs.copying(item) ? 'Создаём рабочую копию' : 'Читаем параметры',
             LocalPhase.ready => 'Готов к запуску',
             LocalPhase.queued => 'В очереди',
             LocalPhase.encoding => 'Сжимаем на телефоне',
@@ -676,9 +929,9 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 GestureDetector(
-                  onLongPress: jobs.busy || item.originalState == 'trashed'
+                  onLongPress: fileBusy || item.originalState == 'trashed'
                       ? null
-                      : () => jobs.open(item, original: true),
+                      : () => _viewMedia(item, original: true),
                   child: SelectionThumbnailView(
                     large: true,
                     store: jobs.thumbnails,
@@ -686,6 +939,14 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                     name: item.name,
                     mime: item.mime,
                     digest: item.sourceSha256,
+                    uri:
+                        item.phase != LocalPhase.saved &&
+                            item.data['sourcePreviewUri'] is String
+                        ? item.data['sourcePreviewUri'] as String
+                        : item.originalState == 'trashed'
+                        ? item.savedUri
+                        : item.uri,
+                    revision: item.data['sourceRevision'] as String? ?? '',
                     regenerate:
                         !jobs.busy &&
                             !item.canRelease &&
@@ -760,6 +1021,26 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
               ),
             if (_originalStatus(item) case final originalStatus?)
               Semantics(liveRegion: true, child: Text(originalStatus)),
+            if (item.phase == LocalPhase.saved && fileBusy)
+              Text(LocalJobs.originalReason('file_in_use')),
+            if (item.phase == LocalPhase.saved &&
+                !item.canReviewOriginal &&
+                item.originalState == null &&
+                item.copyTrashState == null)
+              const Text(
+                'Нет подтверждённой копии или данных для проверки оригинала.',
+              ),
+            if (item.copyTrashState case final state?)
+              Text(switch (state) {
+                'trashed' => 'Сжатая копия в системной корзине',
+                'pending' => 'Ожидаем ответ Android по сжатой копии',
+                'denied' || 'kept' => 'Сжатая копия оставлена на месте',
+                'blocked' => LocalJobs.originalReason(
+                  item.data['copyTrashIssue'] as String?,
+                ),
+                _ =>
+                  'Статус копии не подтверждён. Проверьте системную корзину.',
+              }),
             if (showResult && item.mime == 'image/jpeg')
               Text(
                 'Дата: ${item.hasDate ? 'сохранена' : 'отсутствует'} · '
@@ -780,15 +1061,15 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                     item.mime != null &&
                     item.originalState != 'trashed')
                   TextButton.icon(
-                    onPressed: jobs.busy
+                    onPressed: fileBusy
                         ? null
-                        : () => jobs.open(item, original: true),
+                        : () => _viewMedia(item, original: true),
                     icon: const Icon(Icons.open_in_new),
                     label: const Text('Просмотр'),
                   ),
                 if (item.canExclude)
                   TextButton(
-                    onPressed: jobs.busy ? null : () => jobs.exclude(item),
+                    onPressed: fileBusy ? null : () => jobs.exclude(item),
                     child: Semantics(
                       label: 'Исключить ${item.name}',
                       excludeSemantics: true,
@@ -810,7 +1091,8 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                   ),
                 if (item.phase == LocalPhase.failed)
                   TextButton(
-                    onPressed: jobs.busy
+                    onPressed:
+                        fileBusy || (item.needsSourceSelection && jobs.busy)
                         ? null
                         : () => item.needsSourceSelection
                               ? jobs.reselectSource(item)
@@ -825,14 +1107,49 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                           : 'Повторить',
                     ),
                   ),
-                if (!jobs.busy && item.canCancelItem)
+                if (item.canReconfigure)
+                  TextButton(
+                    onPressed: fileBusy
+                        ? null
+                        : () async {
+                            await jobs.reconfigure(item);
+                            if (mounted) setState(() => _section = 0);
+                          },
+                    child: const Text('Изменить параметры'),
+                  ),
+                if (item.phase == LocalPhase.failed &&
+                    const {
+                      'metadata_access',
+                      'metadata_changed',
+                      'metadata_unsupported',
+                    }.contains(item.data['errorCode']))
+                  TextButton(
+                    onPressed: fileBusy
+                        ? null
+                        : () => _retryWithoutMetadata(item),
+                    child: const Text('Повторить без даты и GPS'),
+                  ),
+                if (jobs.copying(item))
+                  TextButton(
+                    onPressed: jobs.copyCancelPending(item)
+                        ? null
+                        : () => jobs.cancelWorkingCopy(item),
+                    child: Text(
+                      jobs.copyCancelPending(item)
+                          ? 'Отменяем копирование…'
+                          : 'Отменить рабочую копию',
+                    ),
+                  ),
+                if ((!jobs.busy ||
+                        item.phase == LocalPhase.queued && !fileBusy) &&
+                    item.canCancelItem)
                   TextButton(
                     onPressed: () => _confirmCancel(item),
                     child: const Text('Отменить задание'),
                   ),
                 if (showResult) ...[
                   TextButton(
-                    onPressed: jobs.busy
+                    onPressed: fileBusy
                         ? null
                         : () => showMediaResult(context, item),
                     child: Semantics(
@@ -841,32 +1158,47 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                       child: const Text('Параметры копии'),
                     ),
                   ),
-                  if (item.mime == 'image/jpeg' &&
-                      item.originalState != 'trashed')
+                  if (item.phase == LocalPhase.saved)
                     TextButton(
-                      onPressed: jobs.busy ? null : () => _comparePhoto(item),
-                      child: const Text('Сравнить фото'),
+                      onPressed: fileBusy
+                          ? null
+                          : () => _viewMedia(item, compare: true),
+                      child: const Text('Сравнить'),
                     ),
                   if (item.originalState != 'trashed')
                     TextButton(
-                      onPressed: jobs.busy
+                      onPressed: fileBusy
                           ? null
-                          : () => jobs.open(item, original: true),
+                          : () => _viewMedia(item, original: true),
                       child: const Text('Открыть исходник'),
                     ),
                   TextButton(
-                    onPressed: jobs.busy
+                    onPressed: fileBusy
                         ? null
-                        : () => jobs.open(item, original: false),
+                        : () => _viewMedia(item, original: false),
                     child: const Text('Открыть копию'),
                   ),
                 ],
                 if (item.canReviewOriginal)
                   TextButton(
-                    onPressed: jobs.busy
-                        ? null
-                        : () => _reviewOriginals([item]),
+                    onPressed: fileBusy ? null : () => _reviewOriginals([item]),
                     child: const Text('Удалить оригинал…'),
+                  ),
+                if (item.canTrashCopy)
+                  TextButton(
+                    key: ValueKey('trash-copy-${item.id}'),
+                    onPressed: fileBusy ? null : () => _confirmTrashCopy(item),
+                    child: const Text('В корзину сжатую копию'),
+                  ),
+                if (item.phase == LocalPhase.ready &&
+                    item.data['requiresWorkingCopy'] == true)
+                  TextButton(
+                    onPressed: fileBusy
+                        ? null
+                        : () => _confirmWorkingCopy(item),
+                    child: Text(
+                      'Создать рабочую копию · ${item.sourceBytes == null ? 'размер неизвестен' : _bytes(item.sourceBytes!)}',
+                    ),
                   ),
                 if (item.phase == LocalPhase.review) ...[
                   TextButton(
@@ -904,110 +1236,79 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
     }
   }
 
-  Future<void> _comparePhoto(LocalItem item) async {
-    final previews = jobs.photoComparison(item);
-    var showCopy = false;
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: const Text('Сравнение фото'),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(item.name),
-              if (_sizeDifference(item) case final change?) Text(change),
-              const SizedBox(height: 8),
-              FutureBuilder(
-                future: previews,
-                builder: (context, snapshot) {
-                  if (snapshot.hasError) {
-                    return const Text('Не удалось загрузить фото');
-                  }
-                  final images = snapshot.data;
-                  if (images == null) {
-                    return const LinearProgressIndicator(
-                      semanticsLabel: 'Загружаем фото для сравнения',
-                    );
-                  }
-                  return StatefulBuilder(
-                    builder: (context, setPreviewState) {
-                      final bytes = showCopy ? images.copy : images.original;
-                      final label = showCopy ? 'Копия' : 'Исходник';
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Wrap(
-                            spacing: 8,
-                            children: [
-                              ChoiceChip(
-                                label: const Text('Исходник'),
-                                selected: !showCopy,
-                                showCheckmark: false,
-                                avatar: Icon(
-                                  showCopy
-                                      ? Icons.radio_button_unchecked
-                                      : Icons.radio_button_checked,
-                                ),
-                                onSelected: (_) =>
-                                    setPreviewState(() => showCopy = false),
-                              ),
-                              ChoiceChip(
-                                label: const Text('Копия'),
-                                selected: showCopy,
-                                showCheckmark: false,
-                                avatar: Icon(
-                                  showCopy
-                                      ? Icons.radio_button_checked
-                                      : Icons.radio_button_unchecked,
-                                ),
-                                onSelected: (_) =>
-                                    setPreviewState(() => showCopy = true),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          AspectRatio(
-                            aspectRatio: 4 / 3,
-                            child: bytes == null
-                                ? Center(
-                                    child: Text(
-                                      showCopy
-                                          ? 'Копия недоступна или изменилась'
-                                          : 'Исходник недоступен или изменился',
-                                    ),
-                                  )
-                                : Image.memory(
-                                    bytes,
-                                    fit: BoxFit.contain,
-                                    semanticLabel: label,
-                                    errorBuilder: (context, error, stack) =>
-                                        const Center(
-                                          child: Text(
-                                            'Не удалось показать фото',
-                                          ),
-                                        ),
-                                  ),
-                          ),
-                        ],
-                      );
-                    },
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Закрыть'),
-          ),
-        ],
-      ),
+  Future<void> _viewMedia(
+    LocalItem item, {
+    bool original = true,
+    bool compare = false,
+  }) async {
+    final sources = await jobs.viewerSources(
+      item,
+      original: original || compare,
+      copy: !original || compare,
     );
+    if (!mounted || sources.isEmpty) return;
+    await showMediaViewer(
+      context,
+      title: compare ? 'Сравнение' : item.name,
+      sources: sources,
+    );
+    if (mounted && item.phase == LocalPhase.saved) {
+      await jobs.refreshSavedAccess(jobs.visibleItems, force: true);
+    }
+  }
+
+  Future<void> _savedAction(LocalItem item, SavedResultAction action) async {
+    // A menu can outlive a permission change or a queue/trash update.
+    final matches = jobs.items.where((entry) => entry.id == item.id);
+    if (matches.isEmpty) return;
+    item = matches.first;
+    if (jobs.itemBusy(item)) return;
+    switch (action) {
+      case SavedResultAction.details:
+        await showMediaResult(context, item);
+      case SavedResultAction.compare:
+      case SavedResultAction.original:
+      case SavedResultAction.copy:
+        await jobs.refreshSavedAccess([item], force: true);
+        if (!mounted) return;
+        final access = jobs.savedAccess(item);
+        if (action == SavedResultAction.compare &&
+                access.canCompare &&
+                item.sourceSha256 != null &&
+                item.data['resultSha256'] is String ||
+            action == SavedResultAction.original &&
+                access.original == SavedAccess.available ||
+            action == SavedResultAction.copy &&
+                access.copy == SavedAccess.available) {
+          await _viewMedia(
+            item,
+            compare: action == SavedResultAction.compare,
+            original: action != SavedResultAction.copy,
+          );
+        }
+      case SavedResultAction.trashOriginal:
+        if (item.canReviewOriginal) await _reviewOriginals([item]);
+        await jobs.refreshSavedAccess(jobs.visibleItems, force: true);
+      case SavedResultAction.trashCopy:
+        if (item.canTrashCopy) await _confirmTrashCopy(item);
+        await jobs.refreshSavedAccess(jobs.visibleItems, force: true);
+      case SavedResultAction.refresh:
+        await jobs.reconcileSavedTrash(item);
+        await jobs.refreshSavedAccess(jobs.visibleItems, force: true);
+      case SavedResultAction.hide:
+        if (await jobs.setHistoryHidden({item.id}, true) && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text('Убрано из истории. Файлы сохранены.'),
+              action: SnackBarAction(
+                label: 'Отменить',
+                onPressed: () =>
+                    unawaited(jobs.setHistoryHidden({item.id}, false)),
+              ),
+            ),
+          );
+        }
+    }
   }
 
   static String? _sizeDifference(LocalItem item) {
@@ -1046,6 +1347,33 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
     final day = date.day.toString().padLeft(2, '0');
     final month = date.month.toString().padLeft(2, '0');
     return '$day.$month.${date.year}';
+  }
+
+  Future<void> _confirmTrashCopy(LocalItem item) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('В корзину сжатую копию?'),
+        content: Text(
+          '${item.savedName ?? item.name}\n${item.location ?? item.savedUri}\n\n'
+          'Если оригинал недоступен и других копий нет, это может быть единственный оставшийся экземпляр. '
+          'Выбранная копия попадёт в системную корзину Android с ограниченным сроком восстановления. '
+          'Оригинал и другие копии останутся на месте.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Оставить'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('В корзину эту копию'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) await jobs.trashCopy(item);
   }
 
   Future<void> _reviewOriginals(List<LocalItem> items) async {
@@ -1105,7 +1433,7 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                         ),
                       ),
                       onChanged:
-                          chosen.length >= 20 && !selected.contains(item.id)
+                          chosen.length >= 2000 && !selected.contains(item.id)
                           ? null
                           : (value) => update(() {
                               if (value == true) {
@@ -1124,6 +1452,10 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                   Text(
                     'Выбрано ${chosen.length} из ${items.length} · ${_bytes(bytes)}',
                   ),
+                  if (chosen.length >= 2000)
+                    const Text(
+                      'В одном системном запросе — до 2000 файлов. Остальные можно выбрать следующим действием.',
+                    ),
                   const SizedBox(height: 8),
                   Wrap(
                     alignment: WrapAlignment.end,
@@ -1137,7 +1469,7 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
                         onPressed: chosen.isEmpty
                             ? null
                             : () => Navigator.pop(context, chosen),
-                        child: const Text('Запросить доступ'),
+                        child: const Text('В корзину'),
                       ),
                     ],
                   ),
@@ -1151,6 +1483,30 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
     if (reviewed != null && mounted) await jobs.trashOriginals(reviewed);
   }
 
+  Future<void> _confirmWorkingCopy(LocalItem item) async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Создать рабочую копию?'),
+        content: Text(
+          '${item.name}\n${item.sourceBytes == null ? 'Размер неизвестен: Android проверит свободное место во время получения.' : 'Понадобится ${_bytes(item.sourceBytes!)} и резерв для результата.'}\nПрямое чтение этого источника недоступно. После получения можно проверить параметры и подтвердить сжатие. Исходник останется.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Создать копию'),
+          ),
+        ],
+      ),
+    );
+    if (yes == true && mounted) await jobs.prepareWorkingCopy(item);
+  }
+
   Future<void> _history() async {
     final ids = {
       for (final item in jobs.visibleItems)
@@ -1160,11 +1516,15 @@ class _LocalWorkspaceState extends State<LocalWorkspace> {
       context,
       ids.length,
       allowClear: !jobs.busy,
+      hidden: jobs.hiddenItems,
     );
     if (!mounted) return;
     switch (action) {
       case HistoryAction.clear:
         await jobs.clearHistory(ids);
+      case HistoryAction.restore:
+        final selected = await showHistoryArchive(context, jobs.hiddenItems);
+        if (selected != null) await jobs.setHistoryHidden(selected, false);
       case HistoryAction.report:
         final report = await jobs.diagnosticReport();
         if (report != null && mounted) {
