@@ -115,6 +115,7 @@ class CompressionEngine(
         outputName: String? = null,
         platformColor: ColorInfo? = null,
         forceSoftware: Boolean = false,
+        preserveSourcePixels: Boolean = false,
     ): Map<String, Any?> {
         if (preCancelledId == id) {
             preCancelledId = null
@@ -143,7 +144,7 @@ class CompressionEngine(
         try {
             val export = runTransformer(
                 id, buildEditedItem(path, config, srcW, srcH, tw, th), outFile, videoMime,
-                encoderSettings(config, videoMime, videoBps), platformColor, forceSoftware,
+                encoderSettings(config, videoMime, videoBps), platformColor, forceSoftware, preserveSourcePixels,
             )
             if (export.durationMs > 0) outDurationMs = export.durationMs
             videoEncoderName = export.videoEncoderName
@@ -274,6 +275,7 @@ class CompressionEngine(
         videoEncoderSettings: VideoEncoderSettings,
         platformColor: ColorInfo?,
         forceSoftware: Boolean,
+        preserveSourcePixels: Boolean,
     ): ExportResult = suspendCancellableCoroutine { cont ->
         val encoderBuilder = DefaultEncoderFactory.Builder(context)
             .setRequestedVideoEncoderSettings(videoEncoderSettings)
@@ -306,14 +308,21 @@ class CompressionEngine(
                 // decoder requests allow-frame-drop=0. Backpressure preserves
                 // every frame instead of relaxing output validation.
                 return object : Codec by decoder {
+                    private var reportedGeometry = false
+                    override fun getOutputFormat(): Format? = decoder.outputFormat?.also {
+                        if (!reportedGeometry) {
+                            reportedGeometry = true
+                            Log.d(TAG, "Decoder geometry ${decoder.name}: requested=${format.width}x${format.height} output=${it.width}x${it.height} pixelAspect=${it.pixelWidthHeightRatio}")
+                        }
+                    }
                     override fun getMaxPendingFrameCount(): Int = 1
                 }
             }
         }
 
         val builder = Transformer.Builder(context)
-        if (platformColor != null) {
-            builder.setVideoFrameProcessorFactory(platformColorFrameProcessor(platformColor))
+        if (platformColor != null || preserveSourcePixels) {
+            builder.setVideoFrameProcessorFactory(platformColorFrameProcessor(platformColor, preserveSourcePixels))
         }
         val transformer = builder
             .setVideoMimeType(videoMime)

@@ -5,7 +5,7 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.RandomAccessFile
 
-/** Only capture timestamps and location. Codec/sample tables and media data are never
+/** Capture timestamps/location and explicitly requested pixel aspect. Codec/sample tables and media data are never
  * loaded into memory or remuxed. Replacing moov at EOF leaves absolute chunk offsets
  * unchanged; the old moov becomes free. All offsets/sizes are 64 bit. */
 internal object Mp4CaptureMetadata {
@@ -162,8 +162,35 @@ internal object Mp4CaptureMetadata {
         Capture(date.first, date.second, selected, headers)
     }
 
+    data class PixelAspect(val horizontal: Long, val vertical: Long) {
+        init { require(horizontal in 1..0xffffffffL && vertical in 1..0xffffffffL) }
+        val ratio get() = horizontal.toFloat() / vertical.toFloat()
+        fun rotated(quarterTurn: Boolean) = if (quarterTurn) PixelAspect(vertical, horizontal) else this
+    }
+
+    /** Read only the visual sample entry, never search media bytes for an atom name. */
+    fun readPixelAspect(input: File): PixelAspect? = RandomAccessFile(input, "r").use { file ->
+        val moov = movie(file)
+        val track = boxes(file, moov.body, moov.end).filter { it.type == "trak" }
+            .single { trackKind(file, it) == "vide" }
+        fun child(parent: Box, type: String) = boxes(file, parent.body, parent.end).single { it.type == type }
+        val stsd = child(child(child(child(track, "mdia"), "minf"), "stbl"), "stsd")
+        require(stsd.end - stsd.body >= 8)
+        file.seek(stsd.body + 4); require(file.readInt() == 1) { "Ambiguous video sample descriptions" }
+        val sample = boxes(file, stsd.body + 8, stsd.end).single()
+        require(sample.type in setOf("avc1", "avc3", "hvc1", "hev1"))
+        require(sample.end - sample.body >= 78)
+        val entries = boxes(file, sample.body + 78, sample.end).filter { it.type == "pasp" }
+        require(entries.size <= 1) { "Ambiguous pixel aspect" }
+        entries.singleOrNull()?.let { aspect ->
+            require(aspect.end - aspect.body == 8L)
+            file.seek(aspect.body)
+            PixelAspect(file.readInt().toLong() and 0xffffffffL, file.readInt().toLong() and 0xffffffffL)
+        }
+    }
+
     /** Own private candidate only. Caller must discard it on failure. */
-    fun apply(output: File, capture: Capture?) {
+    fun apply(output: File, capture: Capture?, pixelAspect: PixelAspect? = null) {
         RandomAccessFile(output, "rw").use { file ->
             val old = movie(file)
             val outerMetadata = boxes(file, 0, file.length()).filter { it.type == "meta" || it.type == "udta" }
@@ -182,7 +209,7 @@ internal object Mp4CaptureMetadata {
             }
             fun write(box: Box, track: String? = null) {
                 when (box.type) {
-                    "moov", "trak", "mdia" -> {
+                    "moov", "trak", "mdia", "minf", "stbl", "stsd", "avc1", "avc3", "hvc1", "hev1" -> {
                         val start = file.filePointer
                         // Preserve the source header width. Small movie/track
                         // atoms do not need an extended-size representation.
@@ -190,12 +217,22 @@ internal object Mp4CaptureMetadata {
                         file.writeInt(if (header == 16) 1 else 0)
                         file.write(box.type.toByteArray(charset))
                         if (header == 16) file.writeLong(0)
-                        val children = boxes(file, box.body, box.end)
+                        val visual = box.type in setOf("avc1", "avc3", "hvc1", "hev1")
+                        val prefix = if (visual) 78L else if (box.type == "stsd") 8L else 0L
+                        require(box.end - box.body >= prefix)
+                        val children = boxes(file, box.body + prefix, box.end)
                         val kind = if (box.type == "trak") trackKind(file, box) else track
                         // Parsing changes the shared cursor. Restore output position explicitly.
                         file.seek(start + header)
+                        if (prefix > 0) copy(box.body, prefix)
                         for (child in children) {
-                            if (child.type != "udta" && child.type != "meta") write(child, kind)
+                            if (child.type != "udta" && child.type != "meta" &&
+                                !(visual && kind == "vide" && pixelAspect != null && child.type == "pasp")) write(child, kind)
+                        }
+                        if (visual && kind == "vide" && pixelAspect != null) {
+                            file.write(atom("pasp", bytes { out ->
+                                out.writeInt(pixelAspect.horizontal.toInt()); out.writeInt(pixelAspect.vertical.toInt())
+                            }))
                         }
                         if (box.type == "moov" && capture != null && capture.atoms.isNotEmpty()) {
                             val atoms = capture.atoms.fold(ByteArray(0)) { a, b -> a + b }
@@ -249,6 +286,7 @@ internal object Mp4CaptureMetadata {
             }
             file.fd.sync()
         }
+        if (pixelAspect != null) require(readPixelAspect(output) == pixelAspect) { "MP4 pixel aspect verification failed" }
         val actual = read(output)
         val wanted = capture ?: Capture(0, 0, emptyList())
         require(wanted.same(actual)) { "MP4 capture metadata verification failed" }

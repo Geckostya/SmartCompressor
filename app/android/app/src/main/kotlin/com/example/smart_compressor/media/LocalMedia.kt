@@ -270,14 +270,30 @@ internal class LocalMedia(
     }
 
     private fun requireLocalVideo(source: MediaDetails) {
-        if (source.pixelAspect != 1f) {
+        if (source.pixelAspect != 1f && source.mp4PixelAspect == null) {
             throw MediaProblem(
                 "local_video_aspect_unsupported",
                 "Телефон не может сохранить пропорции этого видео. Выберите сжатие на ПК.",
             )
         }
         val color = source.videoColor
-        if (color?.space == C.COLOR_SPACE_BT601 && color.standard != MediaFormat.COLOR_STANDARD_BT601_PAL) {
+        if (color?.range == C.COLOR_RANGE_FULL) {
+            // Surface encoders can emit limited-range samples while echoing a
+            // requested full-range tag (confirmed with decoded black patches).
+            // Tags alone are not evidence of correct pixel values. No implicit
+            // range conversion is authorized on this preservation-only route.
+            throw MediaProblem("local_video_color_unsupported",
+                "Пока нельзя безопасно сжать на телефоне видео с полным диапазоном яркости. Исходник сохранён.")
+        }
+        val exact = source.avcColorInfo
+        // Unknown/mismatched ISO primaries and matrix cannot be made safe by
+        // flattening them into Media3's BT.601 or defaulting to BT.709.
+        if (color != null && color.standard !in setOf(0, MediaFormat.COLOR_STANDARD_BT709,
+                MediaFormat.COLOR_STANDARD_BT601_PAL, MediaFormat.COLOR_STANDARD_BT601_NTSC, MediaFormat.COLOR_STANDARD_BT2020) ||
+            exact != null && (exact.primaries != 2 && exact.androidStandard == 0 ||
+                exact.transfer !in setOf(1, 2, 6)) ||
+            color?.space == C.COLOR_SPACE_BT601 && color.standard != MediaFormat.COLOR_STANDARD_BT601_PAL
+        ) {
             throw MediaProblem(
                 "local_video_color_unsupported",
                 "Телефон не может сохранить цветовой стандарт этого видео. Выберите сжатие на ПК.",
@@ -370,18 +386,22 @@ internal class LocalMedia(
                     "codec" to "h264", "qualityPercent" to if (compact) 38 else 65,
                     "keepOriginalIfLarger" to false,
                 )), folder.path, name,
-                    source.videoColor?.takeIf { !source.hasConsistentVideoColor || software }?.let {
+                    source.videoColor?.takeIf { !source.hasConsistentVideoColor || software || it.space == C.COLOR_SPACE_BT601 }?.let {
                         ColorInfo.Builder().setColorSpace(it.space).setColorRange(it.range)
                             .setColorTransfer(it.transfer).build()
                     },
                     forceSoftware = software,
+                    preserveSourcePixels = source.mp4PixelAspect != null && source.pixelAspect != 1f,
                 )
             }
             suspend fun checkedOutput(): MediaDetails = withContext(Dispatchers.IO) {
                 progress(mapOf("id" to attempt, "phase" to "validating_output"))
                 if (cancelled()) throw MediaProblem("cancelled", "Операция отменена")
                 if (source.mime == "video/mp4") try {
-                    Mp4CaptureMetadata.apply(output, capture)
+                    val rotation = com.example.smart_compressor.media.codec.MediaProbe.videoInfo(output.path)["rotation"] as Int
+                    val aspect = source.mp4PixelAspect?.takeIf { source.pixelAspect != 1f }
+                        ?.rotated((rotation - source.rotation) % 180 != 0)
+                    Mp4CaptureMetadata.apply(output, capture, aspect)
                 } catch (_: IllegalArgumentException) {
                     throw MediaProblem("metadata_changed", "Дата или GPS не прошли проверку в копии. Непроверенный результат не сохранён; исходник не изменён.")
                 }

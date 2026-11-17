@@ -21,7 +21,8 @@ internal class MediaProblem(
 internal data class VideoColor(val standard: Int, val space: Int, val range: Int, val transfer: Int) {
     // Unspecified fields are not a contradiction; known tags must agree.
     fun agreesWith(other: VideoColor): Boolean =
-        (space <= 0 || other.space <= 0 || space == other.space) &&
+        (standard <= 0 || other.standard <= 0 || standard == other.standard) &&
+            (space <= 0 || other.space <= 0 || space == other.space) &&
             (range <= 0 || other.range <= 0 || range == other.range) &&
             (transfer <= 0 || other.transfer <= 0 || transfer == other.transfer)
 
@@ -64,6 +65,7 @@ internal data class MediaDetails(
     val exifOrientation: Int = 1,
     val frameCount: Int? = null,
     val pixelAspect: Float = 1f,
+    val mp4PixelAspect: Mp4CaptureMetadata.PixelAspect? = null,
     val videoColor: VideoColor? = null,
     val reportedFrameCount: Int? = frameCount,
     val nominalFrameRate: Double? = null,
@@ -75,6 +77,7 @@ internal data class MediaDetails(
     val videoDataBitrateBps: Int? = null,
     val audioDataBitrateBps: Int? = null,
     val videoBitstreamColor: VideoColor? = null,
+    val avcColorInfo: AvcColorInfo? = null,
     val videoCodec: String? = null,
     val audioCodec: String? = null,
     val bitDepth: Int? = null,
@@ -177,7 +180,10 @@ internal object MediaValidation {
             source.displayWidth != result.displayWidth ||
             source.displayHeight != result.displayHeight ||
             abs(source.durationMs - result.durationMs) > 150
-        ) bad("Параметры сохранённой копии отличаются от исходника")
+        ) {
+            Log.w("SmartCompressor", "Video geometry/timing validation: source=${source.displayWidth}x${source.displayHeight}/${source.rotation}/${source.durationMs}ms output=${result.displayWidth}x${result.displayHeight}/${result.rotation}/${result.durationMs}ms")
+            throw MediaProblem("invalid_media", "Основные характеристики копии отличаются от исходника")
+        }
         if (source.frameCount != null && result.frameCount != source.frameCount) {
             Log.w("SmartCompressor", "Video frame count changed: source=${source.frameCount} result=${result.frameCount}")
             throw MediaProblem(
@@ -206,6 +212,23 @@ internal object MediaValidation {
         ) {
             Log.w("SmartCompressor", "Color validation: source="+source.videoColor+" output="+result.videoColor+" bitstream="+result.videoBitstreamColor)
             throw MediaProblem("video_color_changed", "Копия изменила цветовые параметры видео")
+        }
+        // Where platform and VUI agree, retain exact primaries and matrix, not
+        // just Media3's merged BT.601. Contradictory input follows the existing
+        // explicit platform-color processing path and its separate validation.
+        val exact = source.avcColorInfo
+        if (exact != null && exact.androidStandard != 0 && source.hasConsistentVideoColor &&
+            (result.avcColorInfo?.let(exact::preservedBy) ?: (
+                // An unspecified output VUI is legal when the MP4 explicitly
+                // retains the standard/range/transfer. With no VUI description,
+                // this standard comes from Android's container interpretation.
+                result.videoColor?.standard == exact.androidStandard &&
+                    result.videoColor.range == (if (exact.fullRange) C.COLOR_RANGE_FULL else C.COLOR_RANGE_LIMITED) &&
+                    result.videoColor.transfer == C.COLOR_TRANSFER_SDR
+            )) != true
+        ) {
+            Log.w("SmartCompressor", "Exact AVC color validation: source=$exact output=${result.avcColorInfo} container=${result.videoColor}")
+            throw MediaProblem("video_color_changed", "Копия изменила цветовые параметры H.264")
         }
         if (source.mime == "image/jpeg") {
             val original = source.jpegMetadata!!
@@ -417,7 +440,10 @@ internal object MediaValidation {
             val videoCodec = format.getString(MediaFormat.KEY_MIME)!!
             val sps = if (videoCodec == MediaFormat.MIMETYPE_VIDEO_AVC) format.avcSps() else null
             val hevc = if (videoCodec == MediaFormat.MIMETYPE_VIDEO_HEVC) format.hevcSps() else null
-            val bitstreamColor = sps?.let { VideoColor(0, it.colorSpace, it.colorRange, it.colorTransfer) }
+            val avcColor = format.getByteBuffer("csd-0")?.duplicate()?.takeIf { sps != null }?.let { buffer ->
+                AvcColorInfo.read(ByteArray(buffer.remaining()).also { buffer.get(it) })
+            }
+            val bitstreamColor = sps?.let { VideoColor(avcColor?.androidStandard ?: 0, it.colorSpace, it.colorRange, it.colorTransfer) }
                 ?: hevc?.let { VideoColor(0, it.colorSpace, it.colorRange, it.colorTransfer) }
             val bitDepth = (sps?.bitDepthLumaMinus8 ?: hevc?.bitDepthLumaMinus8)?.plus(8)
             val color = format.videoColor(bitstreamColor, videoCodec == MediaFormat.MIMETYPE_VIDEO_HEVC)
@@ -447,8 +473,11 @@ internal object MediaValidation {
                     bitstreamColor.range !in setOf(C.COLOR_RANGE_FULL, C.COLOR_RANGE_LIMITED))) {
                 rejectTrack("В HEVC не подтверждены параметры SDR-цвета. Неизвестный или широкий цветовой профиль не заменяется на BT.709 молча.")
             }
+            val mp4PixelAspect = try { Mp4CaptureMetadata.readPixelAspect(file) }
+                catch (_: Exception) { unsupported("Не удалось безопасно прочитать пропорции пикселей MP4") }
             val width = format.number(MediaFormat.KEY_WIDTH)
             val height = format.number(MediaFormat.KEY_HEIGHT)
+            Log.d("SmartCompressor", "Inspected geometry platform=${width}x${height} AVC=${sps?.width}x${sps?.height} HEVC=${hevc?.width}x${hevc?.height}")
             if (width <= 0 || height <= 0) bad("Не удалось определить размеры видео")
             retriever.setDataSource(file.path)
             val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
@@ -484,8 +513,9 @@ internal object MediaValidation {
             val capture = runCatching { Mp4CaptureMetadata.read(file) }.getOrNull()
             return MediaDetails(
                 "video/mp4", width, height, rotation, duration, checkedAudio, frameCount = frames.takeIf { countFrames },
-                pixelAspect = format.videoPixelAspect(sps?.pixelWidthHeightRatio ?: hevc?.pixelWidthHeightRatio ?: 1f), videoColor = color,
-                videoBitstreamColor = bitstreamColor, videoCodec = videoCodec,
+                pixelAspect = mp4PixelAspect?.ratio ?: format.videoPixelAspect(sps?.pixelWidthHeightRatio ?: hevc?.pixelWidthHeightRatio ?: 1f),
+                mp4PixelAspect = mp4PixelAspect, videoColor = color,
+                videoBitstreamColor = bitstreamColor, avcColorInfo = avcColor, videoCodec = videoCodec,
                 audioCodec = audioCodec, bitDepth = bitDepth,
                 reportedFrameCount = frames,
                 videoDataBitrateBps = videoDataRate, audioDataBitrateBps = audioDataRate,
@@ -507,7 +537,9 @@ internal object MediaValidation {
         // Android can expose private/extended standards. They are not Media3
         // ColorSpace values and must never be fed into its GL output config.
         val raw = number(MediaFormat.KEY_COLOR_STANDARD)
-        val standard = if (!hevc) raw else raw.takeIf {
+        // Recover an absent platform standard only from an exact AVC VUI pair.
+        // Media3's normalized BT.601 alone cannot distinguish PAL from NTSC.
+        val standard = if (raw == 0) bitstream?.standard ?: 0 else if (!hevc) raw else raw.takeIf {
             it in setOf(MediaFormat.COLOR_STANDARD_BT709, MediaFormat.COLOR_STANDARD_BT601_PAL,
                 MediaFormat.COLOR_STANDARD_BT601_NTSC, MediaFormat.COLOR_STANDARD_BT2020)
         } ?: 0
