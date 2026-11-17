@@ -65,6 +65,7 @@ def main():
          "-color_range", "pc", conversion="full-to-limited", optional_device_errors=("video_color_changed",))
     make("avc-aac-3gp", "3gp", "-i", args.out / "mobile-avc.mp4", "-c", "copy", "-map_metadata", "-1")
     make("mkv-avc-aac", "mkv", "-i", args.out / "mobile-avc.mp4", "-c", "copy", "-map_metadata", "-1")
+    cases[-1]["optionalConversions"] = ["bt709-defaults"]
     manifest.write_text(json.dumps(cases, indent=2), encoding="utf-8")
 
 

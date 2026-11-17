@@ -43,7 +43,7 @@ void main() {
           final c = raw as Map;
           final name = c['name'] as String;
           final extension = (c['file'] as String).split('.').last;
-          final conversion = c['conversion'] as String?;
+          final expectedConversion = c['conversion'] as String?;
           final id = identifier();
           final dir = Directory('$root/media/fixture-$id')
             ..createSync(recursive: true);
@@ -72,9 +72,17 @@ void main() {
               reports.add({'case': name, 'rejectedSafely': true});
               continue;
             }
+            final conversion =
+                (selected['media'] as Map)['colorConversion'] as String?;
+            expect(
+              conversion,
+              isIn([
+                expectedConversion,
+                ...(c['optionalConversions'] as List? ?? const []),
+              ]),
+            );
             final preflight = {'id': id, 'colorConversion': ?conversion};
             if (conversion != null) {
-              expect((selected['media'] as Map)['colorConversion'], conversion);
               await expectLater(
                 media.invokeMethod<void>('checkLocalVideo', {'id': id}),
                 throwsA(

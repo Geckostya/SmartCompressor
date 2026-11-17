@@ -95,7 +95,9 @@ internal data class MediaDetails(
         videoColor?.standard == BT709_MATRIX_WITHOUT_PRIMARIES &&
             videoColor.range in setOf(C.COLOR_RANGE_LIMITED, Format.NO_VALUE) &&
             videoColor.transfer in setOf(C.COLOR_TRANSFER_SDR, Format.NO_VALUE) &&
-            videoCodec in setOf(MediaFormat.MIMETYPE_VIDEO_VP8, MediaFormat.MIMETYPE_VIDEO_VP9) -> "bt709-defaults"
+            hasConsistentVideoColor &&
+            videoCodec in setOf(MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_VP8, MediaFormat.MIMETYPE_VIDEO_VP9) &&
+            (avcColorInfo == null || avcColorInfo.primaries in setOf(1, 2) && avcColorInfo.matrix in setOf(1, 2)) -> "bt709-defaults"
         else -> null
     }
 
@@ -586,13 +588,17 @@ internal object MediaValidation {
         val raw = number(MediaFormat.KEY_COLOR_STANDARD)
         // Recover an absent platform standard only from an exact AVC VUI pair.
         // Media3's normalized BT.601 alone cannot distinguish PAL from NTSC.
-        val standard = if (raw == 0) bitstream?.standard ?: 0 else if (!hevc) raw else raw.takeIf {
+        val standard = if (raw == 0) bitstream?.standard ?: 0
+        else if (raw == BT709_MATRIX_WITHOUT_PRIMARIES && bitstream?.standard == MediaFormat.COLOR_STANDARD_BT709) {
+            MediaFormat.COLOR_STANDARD_BT709
+        } else if (!hevc) raw else raw.takeIf {
             it in setOf(MediaFormat.COLOR_STANDARD_BT709, MediaFormat.COLOR_STANDARD_BT601_PAL,
                 MediaFormat.COLOR_STANDARD_BT601_NTSC, MediaFormat.COLOR_STANDARD_BT2020)
         } ?: 0
         val space = when (standard) {
             MediaFormat.COLOR_STANDARD_BT601_NTSC, MediaFormat.COLOR_STANDARD_BT601_PAL -> C.COLOR_SPACE_BT601
             0 -> bitstream?.space ?: Format.NO_VALUE
+            BT709_MATRIX_WITHOUT_PRIMARIES -> C.COLOR_SPACE_BT709
             else -> standard
         }
         val range = number(MediaFormat.KEY_COLOR_RANGE).takeIf { it > 0 } ?: bitstream?.range ?: Format.NO_VALUE
