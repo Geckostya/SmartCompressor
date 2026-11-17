@@ -16,9 +16,6 @@ List<MediaProperty> plannedProperties(
   final photo = item.mime == 'image/jpeg';
   final target = item.videoTarget(compact: compact, onComputer: onComputer);
   final source = item.sourceMedia;
-  final conversion = onComputer
-      ? null
-      : colorConversionLabel(source?.text('colorConversion'));
   final autoHevc =
       !onComputer &&
       source?.text('videoCodec') == 'video/hevc' &&
@@ -45,7 +42,6 @@ List<MediaProperty> plannedProperties(
         value:
             "${source.text('container') ?? 'MP4'} · ${source.videoCodecLabel} → $videoOutput",
       ),
-    if (conversion != null) (label: 'Преобразование цвета', value: conversion),
     (
       label: 'Размер отображения',
       value: item.width == null || item.height == null
@@ -131,13 +127,13 @@ Future<bool> showCompressionReview(
   required AppPreferences preferences,
   required bool onComputer,
 }) async {
-  final convertsColor =
-      !onComputer &&
-      items.any(
-        (item) =>
-            colorConversionLabel(item.sourceMedia?.text('colorConversion')) !=
-            null,
-      );
+  final colorWarnings = <MediaProperty>[
+    if (!onComputer)
+      for (final item in items)
+        if (colorConversionLabel(item.sourceMedia?.text('colorConversion'))
+            case final warning?)
+          (label: item.name, value: warning),
+  ];
   final plans = {
     for (final item in items)
       item.id: plannedProperties(
@@ -187,6 +183,7 @@ Future<bool> showCompressionReview(
               children: [
                 Text('Файлов: ${items.length}. Исходники останутся.'),
                 const SizedBox(height: 12),
+                if (colorWarnings.isNotEmpty) _properties(colorWarnings),
                 for (final group in common.entries) ...[
                   _heading(
                     context,
@@ -212,7 +209,6 @@ Future<bool> showCompressionReview(
                               const {
                                 'Исходное видео',
                                 'Различающиеся цветовые теги',
-                                'Преобразование цвета',
                               }.contains(row.label) ||
                               (row.label == 'Звук' &&
                                   row.value.contains('→ AAC')),
@@ -235,7 +231,6 @@ Future<bool> showCompressionReview(
                                     'Исполнитель',
                                     'Исходное видео',
                                     'Различающиеся цветовые теги',
-                                    'Преобразование цвета',
                                   }.contains(row.label) &&
                                   !(row.label == 'Звук' &&
                                       row.value.contains('→ AAC')),
@@ -259,7 +254,9 @@ Future<bool> showCompressionReview(
             FilledButton(
               key: const Key('confirm-launch'),
               onPressed: () => Navigator.pop(context, true),
-              child: Text(convertsColor ? 'Сжать с преобразованием' : 'Начать'),
+              child: Text(
+                colorWarnings.isNotEmpty ? 'Сжать с преобразованием' : 'Начать',
+              ),
             ),
           ],
         ),
