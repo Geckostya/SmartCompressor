@@ -14,6 +14,7 @@ import 'package:smart_compressor/sha256.dart';
 
 import 'jpeg_stream_test.dart' as jpeg;
 import 'support/thumbnail_video_fixture.dart';
+import 'support/workspace_ready.dart';
 
 const channel = MethodChannel('smartcompressor/media');
 
@@ -424,8 +425,19 @@ void main() {
             home: const LocalWorkspace(),
           ),
         );
+        await waitForWorkspaceReady(tester);
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('workspace-destination-1')));
+        await tester.pumpAndSettle();
+        final failedJobs = find.byKey(const Key('jobs-failed'));
+        final jobsList = find.descendant(
+          of: find.byKey(const PageStorageKey('workspace-1')),
+          matching: find.byType(Scrollable),
+        );
+        await tester.scrollUntilVisible(failedJobs, 120, scrollable: jobsList);
+        await tester.ensureVisible(failedJobs);
+        await tester.pumpAndSettle();
+        await tester.tap(failedJobs.hitTestable());
         await tester.pumpAndSettle();
         expect(find.text('Удалить оригинал…'), findsNothing);
         // A built card action can still be below the viewport, behind the

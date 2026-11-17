@@ -64,6 +64,15 @@ internal class LocalMedia(
         else throw unavailableSource()
     }
 
+    private fun sourceFileIfPresent(id: String): File? = try {
+        sourceFile(id)
+    } catch (failure: MediaProblem) {
+        if (failure.code != "source_missing") throw failure
+        null
+    } catch (_: java.io.FileNotFoundException) {
+        null
+    }
+
     fun closeSources() = sources.close()
     fun closeSource(id: String) = sources.close(id)
     fun sourceKeys(id: String): Set<String> = if (sources.hasRecipe(id)) sources.keys(id)
@@ -251,7 +260,7 @@ internal class LocalMedia(
     fun refreshSelectionThumbnail(id: String, sourceDigest: String): ByteArray? {
         requireIdentifier(id)
         val dir = File(root, "media/$id")
-        val input = sourceFile(id)
+        val input = sourceFileIfPresent(id) ?: return null
         if (!input.isFile || input.digest() != sourceDigest) return null
         val details = MediaValidation.inspect(input, decodeSamples = false)
         if (!thumbnails.prepare(dir, sourceDigest, details, force = true)) return null
@@ -925,8 +934,8 @@ internal class LocalMedia(
     data class PreparedCheck(val sourceDigest: String?, val countFrames: Boolean, val keepPhotoMetadata: Boolean, val keepVideoMetadata: Boolean = false, val conversion: String? = null)
 
     private fun validatePreparedCopy(id: String, attempt: String, resultDigest: String, check: PreparedCheck) {
-        val source = sourceFile(id)
-        if (check.sourceDigest == null || !source.isFile || source.digest() != check.sourceDigest) {
+        val source = sourceFileIfPresent(id)
+        if (check.sourceDigest == null || source == null || !source.isFile || source.digest() != check.sourceDigest) {
             throw MediaProblem("source_changed", "Рабочий исходник недоступен или изменился. Выберите тот же исходник снова; скрытая копия удерживается.")
         }
         val output = resultFile(id, attempt)
