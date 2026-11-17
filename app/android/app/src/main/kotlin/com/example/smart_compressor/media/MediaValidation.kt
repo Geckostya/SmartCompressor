@@ -529,7 +529,10 @@ internal object MediaValidation {
             val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
                 ?.toIntOrNull() ?: 0
             if (rotation !in listOf(0, 90, 180, 270)) unsupported("Нестандартный поворот видео")
-            if (decodeSamples) {
+            // Thumbnail decoding uses a different path from HDR tone mapping
+            // and can fail before a compatible Transformer has been tried.
+            // The SDR result still must pass the decode probe below.
+            if (decodeSamples && !hdr) {
                 for (position in listOf(0L, duration / 2, duration * 9 / 10).distinct()) {
                     val frame = retriever.getScaledFrameAtTime(
                         position * 1000, MediaMetadataRetriever.OPTION_CLOSEST, 128, 128,
