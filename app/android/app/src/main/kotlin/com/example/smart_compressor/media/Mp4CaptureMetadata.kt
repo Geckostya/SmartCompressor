@@ -16,7 +16,7 @@ internal object Mp4CaptureMetadata {
         val headers: Map<String, Pair<Long, Long>> = emptyMap()) {
         val hasLocation get() = atoms.any {
             val raw = it.toString(charset)
-            raw.substring(4, 8) in setOf("©xyz", "loci") || raw.contains("com.apple.quicktime.location.ISO6709")
+            raw.startsWith("loci", 4) || raw.contains("©xyz") || raw.contains("com.apple.quicktime.location.ISO6709")
         }
         val hasDate get() = creation != 0L || headers.values.any { it.first != 0L } || atoms.any {
             val raw = it.toString(charset)

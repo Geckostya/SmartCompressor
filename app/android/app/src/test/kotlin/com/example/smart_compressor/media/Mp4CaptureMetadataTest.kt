@@ -133,6 +133,19 @@ class Mp4CaptureMetadataTest {
             assertFalse(capture.hasDate); assertFalse(capture.hasLocation)
         } finally { input.delete() }
     }
+    @Test fun threeGppLocationFollowsCapturePolicy() {
+        val input = untagged(atom("udta", atom("loci", ByteArray(32))))
+        val output = untagged(ByteArray(0))
+        try {
+            val capture = Mp4CaptureMetadata.read(input)
+            assertTrue(capture.hasLocation)
+            Mp4CaptureMetadata.apply(output, capture)
+            assertTrue(capture.same(Mp4CaptureMetadata.read(output)))
+            Mp4CaptureMetadata.apply(output, null)
+            assertFalse(Mp4CaptureMetadata.read(output).hasLocation)
+        } finally { input.delete(); output.delete() }
+    }
+
     @Test fun itunesCaptureItemsWithoutKeysArePreservedAndUnrelatedTagsAreNotCopied() {
         val fields = atom("©day", atom("data", ByteArray(8) + "2024-04-03T10:11:12+03:00".toByteArray())) +
             atom("©xyz", atom("data", ByteArray(8) + "+55.7522+037.6156/".toByteArray())) +
