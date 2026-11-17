@@ -37,7 +37,7 @@ internal class SourceAccess(private val context: Context, private val root: File
             val stamp = SourceStamp.read(asset.parcelFileDescriptor)
             val direct = stamp != null && asset.startOffset == 0L &&
                 (asset.declaredLength < 0 || asset.declaredLength == stamp.bytes)
-            if (!direct) throw MediaProblem("working_copy_required", "Для этого источника нужна рабочая копия. Она будет создана только после вашего подтверждения.")
+            if (!direct || !SourceStamp.canReopen(asset.parcelFileDescriptor)) throw MediaProblem("working_copy_required", "Для этого источника нужна рабочая копия. Она будет создана только после вашего подтверждения.")
             val result = action(Probe(SourceStamp.file(asset.parcelFileDescriptor), stamp, direct))
             val current = resolver.openFileDescriptor(view(uri), "r")?.use { SourceStamp.read(it) }
             if (SourceStamp.read(asset.parcelFileDescriptor) != stamp || current != stamp) {

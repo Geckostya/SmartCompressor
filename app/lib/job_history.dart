@@ -108,6 +108,7 @@ const _reasons = {
   'local_video_aspect_unsupported',
   'video_aspect_changed',
   'video_audio_changed',
+  'hdr_conversion_unavailable',
   'local_video_color_unsupported',
   'video_color_changed',
   'windows_codec',

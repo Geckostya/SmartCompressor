@@ -20,6 +20,14 @@ const caseRoot = String.fromEnvironment(
       '/sdcard/Android/data/com.example.smart_compressor/files/colorcases',
 );
 
+Future<String> sha256File(File file) async {
+  final digest = Sha256();
+  await for (final block in file.openRead()) {
+    digest.add(block);
+  }
+  return digest.close();
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets(
@@ -34,14 +42,17 @@ void main() {
         for (final raw in cases) {
           final c = raw as Map;
           final name = c['name'] as String;
+          final extension = (c['file'] as String).split('.').last;
+          final conversion = c['conversion'] as String?;
           final id = identifier();
           final dir = Directory('$root/media/fixture-$id')
             ..createSync(recursive: true);
           final input = await File('$caseRoot/${c['file']}')
-              .copy('${dir.path}/input.mp4');
+              .copy('${dir.path}/input.$extension');
           final uri =
-              'content://com.example.smart_compressor.media/working_media/fixture-$id/input.mp4';
+              'content://com.example.smart_compressor.media/working_media/fixture-$id/input.$extension';
           final watch = Stopwatch()..start();
+          final inputDigest = await sha256File(input);
           try {
             final selected = (await media.invokeMapMethod<String, Object?>(
               'prepareMetadata',
@@ -61,7 +72,21 @@ void main() {
               reports.add({'case': name, 'rejectedSafely': true});
               continue;
             }
-            await media.invokeMethod<void>('checkLocalVideo', {'id': id});
+            final preflight = {'id': id, 'colorConversion': ?conversion};
+            if (conversion != null) {
+              expect((selected['media'] as Map)['colorConversion'], conversion);
+              await expectLater(
+                media.invokeMethod<void>('checkLocalVideo', {'id': id}),
+                throwsA(
+                  isA<PlatformException>().having(
+                    (e) => e.code,
+                    'code',
+                    'local_video_color_unsupported',
+                  ),
+                ),
+              );
+            }
+            await media.invokeMethod<void>('checkLocalVideo', preflight);
             final keep = c['keep'] == true;
             if (name.contains('metadata-')) {
               expect(
@@ -80,6 +105,7 @@ void main() {
               {'id': id, 'copy': false, 'preserveMetadata': keep},
             ))!;
             final attempt = identifier();
+            expect(await sha256File(input), inputDigest);
             final result = (await media.invokeMapMethod<String, Object?>(
               'encode',
               {
@@ -88,11 +114,13 @@ void main() {
                 'sourceSha256': prepared['sha256'],
                 'compact': true,
                 'keepVideoMetadata': keep,
+                'colorConversion': ?conversion,
               },
             ))!;
             final output = File('$root/media/$id/result-$attempt.mp4');
             await output.copy('$caseRoot/$name-output.mp4');
             expect(result['captureMetadataVerified'], isTrue);
+            expect(result['colorConversion'], conversion);
             if (name.contains('metadata-')) {
               expect(result['hasDate'], keep);
               expect(result['hasLocation'], keep);
@@ -119,12 +147,17 @@ void main() {
               'error': error is PlatformException
                   ? error.code
                   : error.runtimeType.toString(),
+              if (error is PlatformException) 'message': error.message,
             });
             if (error is! PlatformException ||
-                error.code != c['expectedError']) {
+                (error.code != c['expectedError'] &&
+                    !(c['optionalDeviceErrors'] as List? ?? const []).contains(
+                      error.code,
+                    ))) {
               rethrow;
             }
           } finally {
+            expect(await sha256File(input), inputDigest);
             await File('$caseRoot/reports.json')
                 .writeAsString(jsonEncode(reports), flush: true);
             await media.invokeMethod<void>('release', {'id': id});

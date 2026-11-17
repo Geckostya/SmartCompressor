@@ -1,6 +1,7 @@
 package com.example.smart_compressor
 
 import android.Manifest
+import com.example.smart_compressor.media.jobMime
 import android.app.Activity
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
@@ -179,7 +180,7 @@ class MainActivity : FlutterActivity() {
                     try { reply.success(withContext(Dispatchers.IO) {
                         val start = System.nanoTime()
                         val uri = Uri.parse(call.text("uri"))
-                        require(uri.scheme == "content" && contentResolver.getType(uri) in setOf("image/jpeg", "video/mp4"))
+                        require(uri.scheme == "content" && jobMime(contentResolver.getType(uri)) in setOf("image/jpeg", "video/mp4"))
                         val bitmap = contentResolver.loadThumbnail(uri, android.util.Size(384, 384), null)
                         try { java.io.ByteArrayOutputStream().use { stream ->
                             bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, stream)
@@ -253,7 +254,7 @@ class MainActivity : FlutterActivity() {
                                 } catch (_: java.io.FileNotFoundException) {
                                     mapOf("uri" to value, "errorCode" to "source_missing", "error" to "Файл недоступен. Выберите его заново.")
                                 } catch (_: IllegalArgumentException) {
-                                    mapOf("uri" to value, "errorCode" to "unsupported_media", "error" to "Этот файл не поддерживается. Выберите другой JPEG или MP4.")
+                                    mapOf("uri" to value, "errorCode" to "unsupported_media", "error" to "Этот файл не поддерживается. Выберите другой JPEG или видео.")
                                 }
                             }
                         }
@@ -325,7 +326,7 @@ class MainActivity : FlutterActivity() {
                         null
                     }
                     "checkLocalVideo" -> withContext(Dispatchers.IO) {
-                        local.checkLocalVideo(call.text("id"))
+                        local.checkLocalVideo(call.text("id"), call.argument<String>("colorConversion"))
                         null
                     }
                     "encode" -> local.encode(
@@ -333,6 +334,7 @@ class MainActivity : FlutterActivity() {
                         call.argument<Boolean>("keepPhotoMetadata") == true,
                         call.argument<Boolean>("compact") == true,
                         call.argument<Boolean>("keepVideoMetadata") == true,
+                        call.argument<String>("colorConversion"),
                     ) { operation.cancelled }
                     "reservePublication" -> withContext(Dispatchers.IO) {
                         local.reservePublication(
@@ -347,7 +349,7 @@ class MainActivity : FlutterActivity() {
                             call.text("displayName"), call.text("mime"), Uri.parse(call.text("publicationUri")),
                             call.argument<Map<*, *>>("verifyPrepared")?.let {
                                 LocalMedia.PreparedCheck(
-                                    it["sourceSha256"] as? String, it["countFrames"] == true, it["keepPhotoMetadata"] == true, it["keepVideoMetadata"] == true,
+                                    it["sourceSha256"] as? String, it["countFrames"] == true, it["keepPhotoMetadata"] == true, it["keepVideoMetadata"] == true, it["colorConversion"] as? String,
                                 )
                             },
                             call.argument<Map<*, *>>("destination"),
@@ -360,7 +362,7 @@ class MainActivity : FlutterActivity() {
                             call.argument<String>("publicationUri")?.let(Uri::parse),
                             call.argument<Map<*, *>>("destination"), call.argument<Map<*, *>>("nextDestination"),
                             call.argument<Map<*, *>>("verifyPrepared")?.let {
-                                LocalMedia.PreparedCheck(it["sourceSha256"] as? String, it["countFrames"] == true, it["keepPhotoMetadata"] == true, it["keepVideoMetadata"] == true)
+                                LocalMedia.PreparedCheck(it["sourceSha256"] as? String, it["countFrames"] == true, it["keepPhotoMetadata"] == true, it["keepVideoMetadata"] == true, it["colorConversion"] as? String)
                             },
                         )
                     }
@@ -426,7 +428,10 @@ class MainActivity : FlutterActivity() {
                     e is MediaProblem -> reply.error(e.code, e.message, e.details)
                     e is CompressionCancelledException -> reply.error("cancelled", "Операция отменена", null)
                     e is SecurityException -> reply.error("access", "Доступ к файлу потерян", null)
-                    e is IOException -> reply.error("io", "Не удалось прочитать или записать файл", null)
+                    e is IOException -> {
+                        android.util.Log.w("SmartCompressor", "${call.method}: ${e.javaClass.simpleName} at ${e.stackTrace.take(5).joinToString()}")
+                        reply.error("io", "Не удалось прочитать или записать файл", null)
+                    }
                     else -> reply.error("media_failed", "Не удалось обработать этот файл", null)
                 }
             } finally {
@@ -448,7 +453,7 @@ class MainActivity : FlutterActivity() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/jpeg", "video/mp4"))
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/jpeg", "video/*"))
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }

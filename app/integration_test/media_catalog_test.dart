@@ -113,12 +113,12 @@ void main() {
       'content://media/external_primary/images/media/1?unexpected=1',
       'content://media/external_primary/audio/media/1',
     ]) {
-      await expectLater(
-        channel.invokeMethod<Object?>('catalogResolve', {
-          'uris': [uri],
-        }),
-        throwsA(isA<PlatformException>()),
-      );
+      final rows = await channel.invokeListMethod<Object?>('catalogResolve', {
+        'uris': [uri],
+      });
+      expect(rows, [containsPair('errorCode', 'unsupported_media')]);
+      expect((rows!.single as Map)['uri'], uri);
+      expect((rows.single as Map)['mime'], isNull);
       expect(
         await channel.invokeMethod<Uint8List?>('catalogThumbnail', {
           'uri': uri,

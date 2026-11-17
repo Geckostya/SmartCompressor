@@ -91,7 +91,6 @@ void main() {
 
   for (final entry in [
     (name: '10-bit SDR', encoded: fixtureHevc10Sdr, message: '10-бит'),
-    (name: 'HDR', encoded: fixtureHevc10Hdr, message: 'HDR'),
     (name: 'subtitle track', encoded: fixtureHevcSubtitles, message: 'дорож'),
     (
       name: 'unconfirmed color',
@@ -137,6 +136,27 @@ void main() {
       });
     }, skip: !Platform.isAndroid);
   }
+
+  testWidgets('HEVC HDR cannot start without color conversion confirmation', (
+    tester,
+  ) async {
+    await tester.runAsync(
+      () =>
+          withSource(base64Decode(fixtureHevc10Hdr), (id, root, staged) async {
+            expect((staged['media'] as Map)['colorConversion'], 'hdr-to-sdr');
+            await expectLater(
+              media.invokeMethod<void>('checkLocalVideo', {'id': id}),
+              throwsA(
+                isA<PlatformException>().having(
+                  (e) => e.code,
+                  'code',
+                  'local_video_color_unsupported',
+                ),
+              ),
+            );
+          }),
+    );
+  }, skip: !Platform.isAndroid);
 
   for (final candidate in [
     (name: 'HEVC', encoded: fixtureHevc8Hvc1),

@@ -16,7 +16,7 @@ internal object Mp4CaptureMetadata {
         val headers: Map<String, Pair<Long, Long>> = emptyMap()) {
         val hasLocation get() = atoms.any {
             val raw = it.toString(charset)
-            raw.contains("©xyz") || raw.contains("com.apple.quicktime.location.ISO6709")
+            raw.substring(4, 8) in setOf("©xyz", "loci") || raw.contains("com.apple.quicktime.location.ISO6709")
         }
         val hasDate get() = creation != 0L || headers.values.any { it.first != 0L } || atoms.any {
             val raw = it.toString(charset)
@@ -154,7 +154,7 @@ internal object Mp4CaptureMetadata {
             if (child.type == "meta") metadata(child)
             if (child.type == "udta") for (entry in boxes(file, child.body, child.end)) {
                 when (entry.type) {
-                    "©xyz", "©day" -> keep(field(file, entry))
+                    "©xyz", "©day", "loci" -> keep(field(file, entry))
                     "meta" -> metadata(entry)
                 }
             }
@@ -190,7 +190,9 @@ internal object Mp4CaptureMetadata {
     }
 
     /** Own private candidate only. Caller must discard it on failure. */
-    fun apply(output: File, capture: Capture?, pixelAspect: PixelAspect? = null) {
+    fun apply(
+        output: File, capture: Capture?, pixelAspect: PixelAspect? = null, ntscColor: AvcColorInfo? = null,
+    ) {
         RandomAccessFile(output, "rw").use { file ->
             val old = movie(file)
             val outerMetadata = boxes(file, 0, file.length()).filter { it.type == "meta" || it.type == "udta" }
@@ -227,11 +229,25 @@ internal object Mp4CaptureMetadata {
                         if (prefix > 0) copy(box.body, prefix)
                         for (child in children) {
                             if (child.type != "udta" && child.type != "meta" &&
-                                !(visual && kind == "vide" && pixelAspect != null && child.type == "pasp")) write(child, kind)
+                                !(visual && kind == "vide" && pixelAspect != null && child.type == "pasp") &&
+                                !(visual && kind == "vide" && ntscColor != null && child.type == "colr")) write(child, kind)
                         }
                         if (visual && kind == "vide" && pixelAspect != null) {
                             file.write(atom("pasp", bytes { out ->
                                 out.writeInt(pixelAspect.horizontal.toInt()); out.writeInt(pixelAspect.vertical.toInt())
+                            }))
+                        }
+                        if (visual && kind == "vide" && ntscColor != null) {
+                            // Media3 collapses BT.601 PAL and NTSC. Their SDR
+                            // transfer and YUV coefficients match, but their
+                            // primaries differ. Restore the source declaration.
+                            // Output validation still rejects contradictory SPS.
+                            file.write(atom("colr", bytes { out ->
+                                out.writeBytes("nclx")
+                                out.writeShort(ntscColor.primaries)
+                                out.writeShort(if (ntscColor.transfer == 2) 6 else ntscColor.transfer)
+                                out.writeShort(ntscColor.matrix)
+                                out.writeByte(if (ntscColor.fullRange) 128 else 0)
                             }))
                         }
                         if (box.type == "moov" && capture != null && capture.atoms.isNotEmpty()) {

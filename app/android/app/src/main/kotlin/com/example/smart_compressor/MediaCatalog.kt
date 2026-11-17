@@ -16,6 +16,8 @@ import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
 import com.example.smart_compressor.media.MediaValidation
 import com.example.smart_compressor.media.SourceStamp
+import com.example.smart_compressor.media.jobMime
+import com.example.smart_compressor.media.videoInputMimeTypes
 
 /** Read-only, paged device catalog. Never stages, hashes, or changes library files. */
 internal class MediaCatalog(private val context: Context) {
@@ -82,8 +84,9 @@ internal class MediaCatalog(private val context: Context) {
             MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED,
             MediaStore.Files.FileColumns.MEDIA_TYPE, MediaStore.Video.VideoColumns.DURATION,
         )
+        val allowedMimes = (videoInputMimeTypes + "image/jpeg").joinToString(",") { "'$it'" }
         val filter = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (${types.joinToString(",")}) AND " +
-            "${MediaStore.MediaColumns.MIME_TYPE} IN ('image/jpeg','video/mp4') AND " +
+            "${MediaStore.MediaColumns.MIME_TYPE} IN ($allowedMimes) AND " +
             "${MediaStore.MediaColumns.IS_PENDING} = 0" +
             if (Build.VERSION.SDK_INT >= 30) " AND ${MediaStore.MediaColumns.IS_TRASHED} = 0" else ""
         val primary = if (sort == "largest") MediaStore.MediaColumns.SIZE else MediaStore.MediaColumns.DATE_MODIFIED
@@ -119,7 +122,7 @@ internal class MediaCatalog(private val context: Context) {
                     "uri" to uri.toString(),
                     "aliases" to aliases,
                     "name" to (cursor.getString(2) ?: "Медиафайл"),
-                    "mime" to (cursor.getString(3) ?: if (image) "image/*" else "video/*"),
+                    "mime" to (jobMime(cursor.getString(3)) ?: if (image) "image/*" else "video/*"),
                     "bytes" to if (cursor.isNull(4)) null else cursor.getLong(4).takeIf { it >= 0 },
                     "modified" to if (cursor.isNull(5)) null else cursor.getLong(5),
                     "durationMs" to if (image || cursor.isNull(7)) null else cursor.getLong(7).takeIf { it >= 0 },

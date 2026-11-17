@@ -371,7 +371,7 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                   title: const Text('О выборе файлов'),
                   scrollable: true,
                   content: const Text(
-                    'На телефоне: JPEG и MP4 с H.264 или HEVC SDR 8 бит, звук AAC или MP3, моно/стерео. Копия видео — H.264/AAC. Кодек, цвет и все дорожки проверяются; HDR, 10 бит и дополнительные дорожки пока не обрабатываются. Размер и длительность ограничены реальными ресурсами устройства. Просмотр Android не меняет выбор. Скрываем только файлы, чьи байты совпали с успешной историей; проверка больших файлов занимает время.',
+                    'Телефон проверит контейнер, кодеки и дорожки каждого файла. Копия видео сохраняется в MP4. Если нужно преобразовать цвет, изменение появится в параметрах запуска. Скрываем только файлы, чьи байты совпали с успешной историей.',
                   ),
                   actions: [
                     TextButton(
@@ -397,7 +397,7 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('JPEG и MP4/H.264'),
+                            const Text('JPEG и видео'),
                             TextButton.icon(
                               onPressed: () => _leave(system: true),
                               icon: const Icon(Icons.photo_library_outlined),
@@ -713,11 +713,7 @@ class _MediaPickerPageState extends State<MediaPickerPage>
                         _size(entry.bytes),
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
-                      Text(
-                        entry.mime == 'video/mp4'
-                            ? 'Видео · MP4'
-                            : 'Фото · JPEG',
-                      ),
+                      Text(entry.mime == 'video/mp4' ? 'Видео' : 'Фото · JPEG'),
                       Text(
                         _date(entry.modified),
                         style: Theme.of(context).textTheme.bodySmall,

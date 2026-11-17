@@ -16,15 +16,36 @@ List<MediaProperty> plannedProperties(
   final photo = item.mime == 'image/jpeg';
   final target = item.videoTarget(compact: compact, onComputer: onComputer);
   final source = item.sourceMedia;
+  final conversion = onComputer
+      ? null
+      : colorConversionLabel(source?.text('colorConversion'));
+  final autoHevc =
+      !onComputer &&
+      source?.text('videoCodec') == 'video/hevc' &&
+      source?.integer('bitDepth') == 8 &&
+      source?.text('colorSpace') == 'bt709' &&
+      source?.text('colorRange') == 'limited' &&
+      source?.text('colorTransfer') == 'sdr' &&
+      source?.flag('colorTagsConflict') != true &&
+      !const {'MKV', 'WebM'}.contains(source?.text('container'));
+  final videoOutput = autoHevc ? 'MP4 · HEVC или H.264' : 'MP4 · H.264';
   final hasAudio =
       source?.flag('hasAudio') ??
       (item.data['hasAudio'] is bool ? item.hasAudio : null);
   return [
     (label: 'Исполнитель', value: onComputer ? 'Компьютер' : 'Телефон'),
     (label: 'Профиль', value: compact ? 'Меньший файл' : 'Качество'),
-    (label: 'Копия', value: photo ? 'JPEG' : 'MP4 · H.264'),
-    if (!photo && source?.text('videoCodec') == 'video/hevc')
-      (label: 'Исходное видео', value: 'HEVC/H.265 → H.264'),
+    (label: 'Копия', value: photo ? 'JPEG' : videoOutput),
+    if (!photo &&
+        source != null &&
+        (source.text('videoCodec') != 'video/avc' ||
+            (source.text('container') ?? 'MP4') != 'MP4'))
+      (
+        label: 'Исходное видео',
+        value:
+            "${source.text('container') ?? 'MP4'} · ${source.videoCodecLabel} → $videoOutput",
+      ),
+    if (conversion != null) (label: 'Преобразование цвета', value: conversion),
     (
       label: 'Размер отображения',
       value: item.width == null || item.height == null
@@ -62,8 +83,9 @@ List<MediaProperty> plannedProperties(
             ? 'неизвестно; проверим перед обработкой'
             : !hasAudio
             ? 'без звука'
-            : source?.text('audioCodec') == 'audio/mpeg'
-            ? 'MP3 → AAC, звук с потерями; прежние каналы и частота'
+            : source?.audioCodecLabel != null &&
+                  source?.audioCodecLabel != 'AAC'
+            ? '${source!.audioCodecLabel} → AAC, звук с потерями, прежние каналы и частота'
             : onComputer
             ? 'AAC, прежние каналы/Гц; цель 96 кбит/с моно или 128 кбит/с стерео'
             : 'AAC, прежние каналы и частота; копирование или кодирование определит система',
@@ -109,6 +131,13 @@ Future<bool> showCompressionReview(
   required AppPreferences preferences,
   required bool onComputer,
 }) async {
+  final convertsColor =
+      !onComputer &&
+      items.any(
+        (item) =>
+            colorConversionLabel(item.sourceMedia?.text('colorConversion')) !=
+            null,
+      );
   final plans = {
     for (final item in items)
       item.id: plannedProperties(
@@ -161,7 +190,7 @@ Future<bool> showCompressionReview(
                 for (final group in common.entries) ...[
                   _heading(
                     context,
-                    group.key == 'image/jpeg' ? 'Фото · JPEG' : 'Видео · H.264',
+                    group.key == 'image/jpeg' ? 'Фото · JPEG' : 'Видео · MP4',
                   ),
                   _properties(group.value.toList()),
                 ],
@@ -183,9 +212,10 @@ Future<bool> showCompressionReview(
                               const {
                                 'Исходное видео',
                                 'Различающиеся цветовые теги',
+                                'Преобразование цвета',
                               }.contains(row.label) ||
                               (row.label == 'Звук' &&
-                                  row.value.startsWith('MP3')),
+                                  row.value.contains('→ AAC')),
                         )
                         .toList(),
                   ),
@@ -205,9 +235,10 @@ Future<bool> showCompressionReview(
                                     'Исполнитель',
                                     'Исходное видео',
                                     'Различающиеся цветовые теги',
+                                    'Преобразование цвета',
                                   }.contains(row.label) &&
                                   !(row.label == 'Звук' &&
-                                      row.value.startsWith('MP3')),
+                                      row.value.contains('→ AAC')),
                             )
                             .toList(),
                       ),
@@ -228,7 +259,7 @@ Future<bool> showCompressionReview(
             FilledButton(
               key: const Key('confirm-launch'),
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Начать'),
+              child: Text(convertsColor ? 'Сжать с преобразованием' : 'Начать'),
             ),
           ],
         ),
@@ -278,6 +309,11 @@ Future<void> showMediaResult(BuildContext context, LocalItem item) {
                     : 'Политика даты/GPS в этой записи не сохранена',
               ),
             if (item.mime == 'video/mp4') ...[
+              if (item.data['avcFallback'] == true)
+                const Text('Вместо HEVC использован совместимый H.264.'),
+              if (colorConversionLabel(item.colorConversion)
+                  case final conversion?)
+                Text(conversion),
               if (item.videoTarget(
                     compact: item.compact,
                     onComputer: item.remote,

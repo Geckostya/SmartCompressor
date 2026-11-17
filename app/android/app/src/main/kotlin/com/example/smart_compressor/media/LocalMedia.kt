@@ -21,6 +21,7 @@ import androidx.core.content.FileProvider
 import androidx.media3.common.C
 import androidx.media3.common.ColorInfo
 import androidx.media3.transformer.EncoderUtil
+import androidx.media3.transformer.Composition
 import androidx.media3.transformer.ExportException
 import com.example.smart_compressor.media.codec.CompressionConfig
 import com.example.smart_compressor.media.codec.CompressionEngine
@@ -163,7 +164,7 @@ internal class LocalMedia(
         }
         return mapOf(
             "uri" to uri.toString(), "name" to (values?.first ?: "Медиафайл"),
-            "bytes" to values?.second, "mime" to resolver.getType(uri),
+            "bytes" to values?.second, "mime" to jobMime(resolver.getType(uri)),
             "modified" to runCatching {
                 resolver.query(uri, arrayOf(MediaStore.MediaColumns.DATE_MODIFIED), null, null, null)?.use {
                     if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
@@ -257,7 +258,7 @@ internal class LocalMedia(
         return thumbnails.read(dir, sourceDigest)
     }
 
-    fun checkLocalVideo(id: String) {
+    fun checkLocalVideo(id: String, conversion: String? = null) {
         val source = try {
             MediaValidation.inspect(sourceFile(id), decodeSamples = false, metadataOnly = true)
         } catch (_: MediaProblem) {
@@ -266,10 +267,10 @@ internal class LocalMedia(
         } finally {
             sources.close(id)
         }
-        if (source.mime == "video/mp4") requireLocalVideo(source)
+        if (source.mime == "video/mp4") requireLocalVideo(source, conversion)
     }
 
-    private fun requireLocalVideo(source: MediaDetails) {
+    private fun requireLocalVideo(source: MediaDetails, conversion: String?) {
         if (source.pixelAspect != 1f && source.mp4PixelAspect == null) {
             throw MediaProblem(
                 "local_video_aspect_unsupported",
@@ -277,22 +278,25 @@ internal class LocalMedia(
             )
         }
         val color = source.videoColor
-        if (color?.range == C.COLOR_RANGE_FULL) {
-            // Surface encoders can emit limited-range samples while echoing a
-            // requested full-range tag (confirmed with decoded black patches).
-            // Tags alone are not evidence of correct pixel values. No implicit
-            // range conversion is authorized on this preservation-only route.
+        if (source.colorConversion != conversion) {
             throw MediaProblem("local_video_color_unsupported",
-                "Пока нельзя безопасно сжать на телефоне видео с полным диапазоном яркости. Исходник сохранён.")
+                "Для этого видео нужно подтвердить преобразование цвета в параметрах запуска. Исходник сохранён.")
+        }
+        if (conversion == "full-to-limited" &&
+            (color?.space !in setOf(C.COLOR_SPACE_BT709, C.COLOR_SPACE_BT601) || color?.transfer != C.COLOR_TRANSFER_SDR ||
+                !source.hasConsistentVideoColor)
+        ) {
+            throw MediaProblem("local_video_color_unsupported",
+                "Не удалось подтвердить цветовой стандарт для преобразования полного диапазона. Исходник сохранён.")
         }
         val exact = source.avcColorInfo
         // Unknown/mismatched ISO primaries and matrix cannot be made safe by
         // flattening them into Media3's BT.601 or defaulting to BT.709.
-        if (color != null && color.standard !in setOf(0, MediaFormat.COLOR_STANDARD_BT709,
+        if (conversion != "bt709-defaults" && (color != null && color.standard !in setOf(0, MediaFormat.COLOR_STANDARD_BT709,
                 MediaFormat.COLOR_STANDARD_BT601_PAL, MediaFormat.COLOR_STANDARD_BT601_NTSC, MediaFormat.COLOR_STANDARD_BT2020) ||
             exact != null && (exact.primaries != 2 && exact.androidStandard == 0 ||
                 exact.transfer !in setOf(1, 2, 6)) ||
-            color?.space == C.COLOR_SPACE_BT601 && color.standard != MediaFormat.COLOR_STANDARD_BT601_PAL
+            color?.space == C.COLOR_SPACE_BT601 && color.standard !in setOf(MediaFormat.COLOR_STANDARD_BT601_PAL, MediaFormat.COLOR_STANDARD_BT601_NTSC))
         ) {
             throw MediaProblem(
                 "local_video_color_unsupported",
@@ -302,20 +306,37 @@ internal class LocalMedia(
         val width = source.displayWidth
         val height = source.displayHeight
         val mime = MediaFormat.MIMETYPE_VIDEO_AVC
-        // Media3 configures the encoder in landscape and carries display rotation in the MP4.
-        val requested = Size(maxOf(width, height), minOf(width, height))
-        val supported = EncoderUtil.getSupportedEncoders(mime).any { codec ->
-            val capabilities = codec.getCapabilitiesForType(mime)
-            MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface in capabilities.colorFormats &&
-                EncoderUtil.getSupportedResolution(codec, mime, requested.width, requested.height) == requested
-        }
-        if (!supported) {
+        if (!supportsEncoder(source, mime) && automaticVideoCodec(source, conversion) == mime) {
             throw MediaProblem(
                 "local_video_size_unsupported",
                 "Кодер телефона не поддерживает размер ${width}×${height}. Выберите сжатие на ПК.",
             )
         }
     }
+
+    private fun supportsEncoder(source: MediaDetails, mime: String, hardwareOnly: Boolean = false): Boolean {
+        val width = source.displayWidth
+        val height = source.displayHeight
+        // Media3 configures an encoder in landscape and writes display rotation.
+        val requested = Size(maxOf(width, height), minOf(width, height))
+        return EncoderUtil.getSupportedEncoders(mime).any { codec ->
+            (!hardwareOnly || EncoderUtil.isHardwareAccelerated(codec, mime)) &&
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface in codec.getCapabilitiesForType(mime).colorFormats &&
+                EncoderUtil.getSupportedResolution(codec, mime, requested.width, requested.height) == requested
+        }
+    }
+
+    private fun mayUseHevc(source: MediaDetails, conversion: String?): Boolean =
+        conversion == null && source.container?.iso == true &&
+            source.videoCodec == MediaFormat.MIMETYPE_VIDEO_HEVC && source.bitDepth == 8 &&
+            source.videoColor?.space == C.COLOR_SPACE_BT709 &&
+            source.videoColor.transfer == C.COLOR_TRANSFER_SDR &&
+            source.videoColor.range == C.COLOR_RANGE_LIMITED && source.hasConsistentVideoColor
+
+    private fun automaticVideoCodec(source: MediaDetails, conversion: String?): String =
+        if (mayUseHevc(source, conversion) && supportsEncoder(source, MediaFormat.MIMETYPE_VIDEO_HEVC, hardwareOnly = true)) {
+            MediaFormat.MIMETYPE_VIDEO_HEVC
+        } else MediaFormat.MIMETYPE_VIDEO_AVC
 
     suspend fun encode(
         id: String,
@@ -324,6 +345,7 @@ internal class LocalMedia(
         keepPhotoMetadata: Boolean,
         compact: Boolean,
         keepVideoMetadata: Boolean = false,
+        conversion: String? = null,
         cancelled: () -> Boolean,
     ): Map<String, Any?> {
         requireIdentifier(attempt)
@@ -336,7 +358,7 @@ internal class LocalMedia(
             }
             requireSpace(input.length())
             MediaValidation.inspect(input, decodeSamples = false, countFrames = true, checkAudioTiming = true).also {
-                if (it.mime == "video/mp4") requireLocalVideo(it)
+                if (it.mime == "video/mp4") requireLocalVideo(it, conversion)
             }
         }
         val name = "result-$attempt"
@@ -354,9 +376,12 @@ internal class LocalMedia(
         PublicationJournal(folder).fresh(attempt)
         var retain = false
         var codecBackend: Map<String, Any?> = emptyMap()
+        var outputCodec = if (source.container != null) automaticVideoCodec(source, conversion)
+            else MediaFormat.MIMETYPE_VIDEO_AVC
+        var avcFallback = false
         val capture = if (source.mime == "video/mp4" && keepVideoMetadata) withContext(Dispatchers.IO) {
             try {
-                Mp4CaptureMetadata.read(input).also {
+                MediaValidation.capture(input, source).also {
                     if ((source.videoHasDate && !it.hasDate) ||
                         (source.videoHasLocation && !it.hasLocation)) {
                         throw IllegalArgumentException("Unrecognized capture fields")
@@ -380,16 +405,30 @@ internal class LocalMedia(
                     catch (_: Exception) { throw MediaProblem("metadata_unsupported", "Не удалось перенести дату или GPS JPEG. Исходник сохранён; можно явно выключить сохранение метаданных.") }
                 }
             }
-            suspend fun encodeVideo(software: Boolean) {
+            suspend fun encodeVideo(software: Boolean, codecToneMapping: Boolean = false) {
                 progress(mapOf("id" to attempt, "phase" to "encoding", "software" to software))
                 codecBackend = video.compress(attempt, input.path, CompressionConfig.fromMap(mapOf(
-                    "codec" to "h264", "qualityPercent" to if (compact) 38 else 65,
+                    "codec" to (if (outputCodec == MediaFormat.MIMETYPE_VIDEO_HEVC) "h265" else "h264"),
+                    "qualityPercent" to if (compact) 38 else 65,
                     "keepOriginalIfLarger" to false,
                 )), folder.path, name,
-                    source.videoColor?.takeIf { !source.hasConsistentVideoColor || software || it.space == C.COLOR_SPACE_BT601 }?.let {
-                        ColorInfo.Builder().setColorSpace(it.space).setColorRange(it.range)
+                    if (conversion == "bt709-defaults") ColorInfo.SDR_BT709_LIMITED else source.videoColor?.takeIf {
+                        conversion != "hdr-to-sdr" &&
+                            (conversion == "full-to-limited" || !source.hasConsistentVideoColor || software || it.space == C.COLOR_SPACE_BT601)
+                    }?.let {
+                        ColorInfo.Builder().setColorSpace(it.space)
+                            .setColorRange(if (conversion == "full-to-limited") C.COLOR_RANGE_LIMITED else it.range)
                             .setColorTransfer(it.transfer).build()
                     },
+                    encoderColorStandard = source.videoColor?.standard?.takeIf {
+                        it == MediaFormat.COLOR_STANDARD_BT601_NTSC && source.hasConsistentVideoColor
+                    },
+                    hdrMode = when {
+                        codecToneMapping -> Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC
+                        conversion == "hdr-to-sdr" -> Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
+                        else -> Composition.HDR_MODE_KEEP_HDR
+                    },
+                    preferSoftwareDecoder = conversion == "full-to-limited",
                     forceSoftware = software,
                     preserveSourcePixels = source.mp4PixelAspect != null && source.pixelAspect != 1f,
                 )
@@ -401,32 +440,58 @@ internal class LocalMedia(
                     val rotation = com.example.smart_compressor.media.codec.MediaProbe.videoInfo(output.path)["rotation"] as Int
                     val aspect = source.mp4PixelAspect?.takeIf { source.pixelAspect != 1f }
                         ?.rotated((rotation - source.rotation) % 180 != 0)
-                    Mp4CaptureMetadata.apply(output, capture, aspect)
+                    val ntsc = source.avcColorInfo?.takeIf {
+                        source.hasConsistentVideoColor && it.androidStandard == MediaFormat.COLOR_STANDARD_BT601_NTSC
+                    }?.copy(fullRange = false)
+                    Mp4CaptureMetadata.apply(output, capture, aspect, ntsc)
                 } catch (_: IllegalArgumentException) {
                     throw MediaProblem("metadata_changed", "Дата или GPS не прошли проверку в копии. Непроверенный результат не сохранён; исходник не изменён.")
                 }
                 MediaValidation.inspect(output, countFrames = true, checkAudioTiming = true).also {
-                    MediaValidation.compare(source, it, keepPhotoMetadata)
+                    MediaValidation.compare(source, it, keepPhotoMetadata, conversion, outputCodec)
+                    if (conversion == "full-to-limited") VideoLuma.verifyRangeConversion(input, output, source, it, cancelled)
                 }
             }
             var softwareFallback = false
             val result = if (source.mime == "video/mp4") {
-                encodeVideo(false)
                 try {
+                    encodeVideo(false)
                     checkedOutput()
-                } catch (failure: MediaProblem) {
-                    if (failure.code != "video_color_changed") throw failure
+                } catch (failure: Exception) {
+                    val export = generateSequence<Throwable>(failure) { it.cause }
+                        .take(16).filterIsInstance<ExportException>().firstOrNull()
+                    val retryEncoder = (failure as? MediaProblem)?.code == "video_color_changed" ||
+                        export?.errorCode in setOf(
+                            ExportException.ERROR_CODE_ENCODER_INIT_FAILED,
+                            ExportException.ERROR_CODE_ENCODING_FAILED,
+                            ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED,
+                        )
+                    val retryToneMapping = conversion == "hdr-to-sdr" && Build.VERSION.SDK_INT >= 31 &&
+                        export?.errorCode in setOf(
+                            ExportException.ERROR_CODE_DECODER_INIT_FAILED,
+                            ExportException.ERROR_CODE_DECODING_FAILED,
+                            ExportException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                            ExportException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED,
+                        )
+                    val retryAvc = outputCodec == MediaFormat.MIMETYPE_VIDEO_HEVC &&
+                        (retryEncoder || failure is MediaProblem && failure.code in setOf(
+                            "unsupported_media", "invalid_media", "video_frame_loss",
+                        ))
+                    if ((!retryEncoder && !retryToneMapping && !retryAvc) || cancelled()) throw failure
                     withContext(Dispatchers.IO) {
                         if (cancelled()) throw MediaProblem("cancelled", "Операция отменена")
-                        if (!output.delete()) throw MediaProblem("cleanup_failed", "Не удалось удалить неподтверждённую рабочую копию")
+                        if (output.exists() && !output.delete()) throw MediaProblem("cleanup_failed", "Не удалось удалить неподтверждённую рабочую копию")
                         if (!input.isFile || input.digest() != originalDigest) {
                             throw MediaProblem("source_changed", "Рабочая копия исходника изменилась")
                         }
                         requireSpace(input.length())
                     }
-                    android.util.Log.w("SmartCompressor", "Color validation rejected codec output; retrying once with software encoder")
-                    softwareFallback = true
-                    encodeVideo(true)
+                    if (retryAvc) {
+                        outputCodec = MediaFormat.MIMETYPE_VIDEO_AVC
+                        avcFallback = true
+                    }
+                    softwareFallback = retryEncoder && !retryAvc
+                    encodeVideo(softwareFallback, codecToneMapping = retryToneMapping)
                     checkedOutput()
                 }
             } else checkedOutput()
@@ -443,7 +508,7 @@ internal class LocalMedia(
                 val verified = result.describe() + mapOf(
                     "bytes" to bytes, "smaller" to (bytes < input.length()), "sha256" to output.digest(),
                     "sourceMedia" to source.report(),
-                    "softwareFallback" to softwareFallback,
+                    "softwareFallback" to softwareFallback, "avcFallback" to avcFallback, "colorConversion" to conversion,
                     "codecBackend" to codecBackend.filterKeys { it in setOf("videoEncoder", "videoDecoder", "encoderHardwareAccelerated") },
                     "captureMetadataVerified" to true,
                 )
@@ -454,6 +519,15 @@ internal class LocalMedia(
         } catch (error: Exception) {
             if (generateSequence<Throwable>(error) { it.cause }.take(16).any { it is HdrInputRequiresChoice }) {
                 throw MediaProblem("unsupported_media", "HDR требует отдельного режима и явного выбора потерь. Неявное HDR→SDR не выполняется; исходник сохранён.")
+            }
+            if (conversion == "hdr-to-sdr" && !cancelled()) {
+                val export = generateSequence<Throwable>(error) { it.cause }
+                    .take(16).filterIsInstance<ExportException>().firstOrNull()
+                if (export != null && export.errorCode != ExportException.ERROR_CODE_MUXING_FAILED) {
+                    android.util.Log.w("SmartCompressor", "HDR tone mapping failed (codec/effect code ${export.errorCode})", export)
+                    throw MediaProblem("hdr_conversion_unavailable",
+                        "Не удалось преобразовать HDR в SDR средствами устройства. Исходник сохранён.")
+                }
             }
             // The platform muxer can lose the native errno when forwarding the failure.
             val muxerFailed = generateSequence<Throwable>(error) { it.cause }.take(16).any {
@@ -848,7 +922,7 @@ internal class LocalMedia(
         return published(finished, resultDigest)
     }
 
-    data class PreparedCheck(val sourceDigest: String?, val countFrames: Boolean, val keepPhotoMetadata: Boolean, val keepVideoMetadata: Boolean = false)
+    data class PreparedCheck(val sourceDigest: String?, val countFrames: Boolean, val keepPhotoMetadata: Boolean, val keepVideoMetadata: Boolean = false, val conversion: String? = null)
 
     private fun validatePreparedCopy(id: String, attempt: String, resultDigest: String, check: PreparedCheck) {
         val source = sourceFile(id)
@@ -864,9 +938,13 @@ internal class LocalMedia(
                 source, decodeSamples = false, countFrames = check.countFrames, checkAudioTiming = true,
             )
             val copy = MediaValidation.inspect(output, countFrames = check.countFrames, checkAudioTiming = true)
-            MediaValidation.compare(original, copy, check.keepPhotoMetadata)
+            val codec = if (check.countFrames && mayUseHevc(original, check.conversion) &&
+                copy.videoCodec == MediaFormat.MIMETYPE_VIDEO_HEVC) MediaFormat.MIMETYPE_VIDEO_HEVC
+                else MediaFormat.MIMETYPE_VIDEO_AVC
+            MediaValidation.compare(original, copy, check.keepPhotoMetadata, check.conversion, codec)
+            if (check.conversion == "full-to-limited") VideoLuma.verifyRangeConversion(source, output, original, copy) { false }
             if (original.mime == "video/mp4") {
-                val wanted = if (check.keepVideoMetadata) Mp4CaptureMetadata.read(source)
+                val wanted = if (check.keepVideoMetadata) MediaValidation.capture(source, original)
                     else Mp4CaptureMetadata.Capture(0, 0, emptyList())
                 if (!wanted.same(Mp4CaptureMetadata.read(output))) throw MediaProblem("metadata_changed", "Дата или GPS подготовленной копии не прошли проверку")
             }

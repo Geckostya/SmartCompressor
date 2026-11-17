@@ -205,6 +205,11 @@ class _LocalWorkspaceState extends State<LocalWorkspace>
         waitForCompletion: false,
         onComputer: onComputer,
         expectedReadyIds: selection.map((item) => item.id).toSet(),
+        colorConversions: {
+          if (!onComputer)
+            for (final item in selection)
+              item.id: ?item.sourceMedia?.text('colorConversion'),
+        },
       );
     } finally {
       _launchIds = null;
@@ -847,7 +852,7 @@ class _LocalWorkspaceState extends State<LocalWorkspace>
           ),
         if (hasVideo)
           Text(
-            'Видео: MP4/H.264, AAC при наличии · ${settings.value.videoDestination.relative} · ${settings.value.videoDestination.volumeLabel}.',
+            'Видео: MP4, AAC при наличии · ${settings.value.videoDestination.relative} · ${settings.value.videoDestination.volumeLabel}.',
           ),
         Wrap(
           spacing: 10,
@@ -965,7 +970,7 @@ class _LocalWorkspaceState extends State<LocalWorkspace>
                   ),
                 Text(
                   item.mime == 'video/mp4'
-                      ? 'Видео · MP4'
+                      ? "Видео · ${item.sourceMedia?.text('container') ?? 'MP4'}"
                       : item.mime == 'image/jpeg'
                       ? 'Фото · JPEG'
                       : 'Тип ещё не проверен',

@@ -13,6 +13,13 @@ import androidx.exifinterface.media.ExifInterface
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSpec
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import java.io.IOException
 import androidx.media3.exoplayer.SeekParameters
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
@@ -88,6 +95,48 @@ internal class MediaViewer(
             catch (failure: Exception) { reply.error("preview_unavailable", "Просмотр недоступен: нет доступа, файл изменился или декодер не поддерживает его.", null) }
         } }
     }
+    // The provider may redact through a seekable descriptor whose pathname
+    // is inaccessible. Play exactly the descriptor checked against the hash.
+    private class PinnedVideo(private val session: Session) : BaseDataSource(false) {
+        private var currentUri: Uri? = null
+        private var position = 0L
+        private var remaining = 0L
+
+        override fun open(dataSpec: DataSpec): Long {
+            transferInitializing(dataSpec)
+            val available = session.stamp.bytes - dataSpec.position
+            if (available < 0) throw IOException("Position beyond end of source")
+            position = dataSpec.position
+            remaining = if (dataSpec.length < 0) available else minOf(available, dataSpec.length)
+            currentUri = dataSpec.uri
+            transferStarted(dataSpec)
+            return remaining
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
+            if (remaining == 0L) return -1
+            val count = try {
+                Os.pread(session.fd.fileDescriptor, buffer, offset, minOf(remaining, length.toLong()).toInt(), position)
+            } catch (error: ErrnoException) {
+                throw IOException("Cannot read media descriptor", error)
+            }
+            if (count <= 0) throw IOException("Media ended before its confirmed length")
+            position += count
+            remaining -= count
+            bytesTransferred(count)
+            return count
+        }
+
+        override fun getUri(): Uri? = currentUri
+
+        override fun close() {
+            if (currentUri == null) return
+            currentUri = null
+            transferEnded()
+        }
+    }
+
     private fun checkRevision(session: Session) {
         if (SourceStamp.read(session.fd) != session.stamp) {
             session.player?.pause()
@@ -108,7 +157,8 @@ internal class MediaViewer(
                 if (digest != null) {
                     require(digest.matches(Regex("[a-f0-9]{64}")))
                     val hash = java.security.MessageDigest.getInstance("SHA-256")
-                    SourceStamp.file(fd).inputStream().use { input ->
+                    Os.lseek(fd.fileDescriptor, 0, OsConstants.SEEK_SET)
+                    ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(fd.fileDescriptor)).use { input ->
                         val buffer = ByteArray(128 * 1024)
                         while (true) {
                             currentCoroutineContext().ensureActive()
@@ -161,7 +211,9 @@ internal class MediaViewer(
                 player.setVideoFrameMetadataListener { presentationTimeUs, _, _, _ ->
                     session.ptsUs = presentationTimeUs
                 }
-                player.setMediaItem(MediaItem.fromUri(Uri.fromFile(SourceStamp.file(session.fd))))
+                val item = MediaItem.fromUri(uri)
+                val source = ProgressiveMediaSource.Factory { PinnedVideo(session) }.createMediaSource(item)
+                player.setMediaSource(source)
                 player.prepare()
             }
             val swapped = session.orientation in 5..8

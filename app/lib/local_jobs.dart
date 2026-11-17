@@ -99,6 +99,7 @@ class LocalItem {
 
   bool get compact => data['compact'] == true;
   bool get keepPhotoMetadata => data['keepPhotoMetadata'] == true;
+  String? get colorConversion => data['colorConversion'] as String?;
   bool get keepVideoMetadata => data['keepVideoMetadata'] == true;
   int? videoTarget({required bool compact, bool onComputer = false}) {
     final plan = data['plannedVideoKbps'];
@@ -1742,6 +1743,7 @@ class LocalJobs extends ChangeNotifier {
     required bool photoCompact,
     required bool videoCompact,
     Set<String>? expectedReadyIds,
+    Map<String, String> colorConversions = const {},
     required bool keepPhotoMetadata,
     bool keepVideoMetadata = true,
     bool copyBeforeCompression = false,
@@ -1784,6 +1786,7 @@ class LocalJobs extends ChangeNotifier {
         'compact': item.mime == 'image/jpeg' ? photoCompact : videoCompact,
         'keepPhotoMetadata': item.mime == 'image/jpeg' && keepPhotoMetadata,
         'keepVideoMetadata': item.mime == 'video/mp4' && keepVideoMetadata,
+        'colorConversion': ?colorConversions[item.id],
         'copyBeforeCompression': copyBeforeCompression,
         'preparationPlanned': item.data['sourceMode'] == 'pending',
         'destination':
@@ -1853,6 +1856,7 @@ class LocalJobs extends ChangeNotifier {
           try {
             await _channel.invokeMethod<void>('checkLocalVideo', {
               'id': item.id,
+              'colorConversion': ?colorConversions[item.id],
             });
           } on PlatformException catch (failure) {
             if (_shouldStop) return;
@@ -1878,6 +1882,18 @@ class LocalJobs extends ChangeNotifier {
             final capabilities = await client.capabilities();
             _rememberRemoteProfile(peer, capabilities);
             for (final item in ready) {
+              final source = item.sourceMedia;
+              if ((source?.text('container') ?? 'MP4') != 'MP4' ||
+                  source?.text('colorConversion') != null) {
+                rejected.add(
+                  reject(
+                    item,
+                    'Компьютерный маршрут принимает обычный SDR MP4. Обработайте этот файл на телефоне.',
+                    'unsupported_media',
+                  ),
+                );
+                continue;
+              }
               try {
                 CompanionClient.checkInput(
                   capabilities,
@@ -1932,6 +1948,7 @@ class LocalJobs extends ChangeNotifier {
                   item.mime == 'image/jpeg' && keepPhotoMetadata,
               'keepVideoMetadata':
                   item.mime == 'video/mp4' && keepVideoMetadata,
+              'colorConversion': ?colorConversions[item.id],
               'copyBeforeCompression': copyBeforeCompression,
               'preparationPlanned': item.data['sourceMode'] == 'pending',
               if (onComputer && item.mime == 'video/mp4')
@@ -2104,7 +2121,10 @@ class LocalJobs extends ChangeNotifier {
     if (!job.remote &&
         job.mime == 'video/mp4' &&
         job.data['failedAt'] == 'preflight') {
-      await _channel.invokeMethod<void>('checkLocalVideo', {'id': job.id});
+      await _channel.invokeMethod<void>('checkLocalVideo', {
+        'id': job.id,
+        'colorConversion': ?job.colorConversion,
+      });
     }
     if (job.data['publicationInvalid'] == true) {
       await _retryInvalidPublication(job);
@@ -2182,6 +2202,7 @@ class LocalJobs extends ChangeNotifier {
           'countFrames': !item.remote,
           'keepPhotoMetadata': !item.remote && item.keepPhotoMetadata,
           'keepVideoMetadata': !item.remote && item.keepVideoMetadata,
+          'colorConversion': ?item.colorConversion,
         },
     });
     final LocalItem next;
@@ -2636,6 +2657,7 @@ class LocalJobs extends ChangeNotifier {
         'compact': job.compact,
         'keepPhotoMetadata': job.keepPhotoMetadata,
         'keepVideoMetadata': job.keepVideoMetadata,
+        'colorConversion': ?job.colorConversion,
       }),
     );
     final verified = job.transition(
@@ -2653,6 +2675,7 @@ class LocalJobs extends ChangeNotifier {
         'captureMetadataVerified': details['captureMetadataVerified'],
         'codecBackend': details['codecBackend'],
         'softwareFallback': details['softwareFallback'] == true,
+        if (details['avcFallback'] == true) 'avcFallback': true,
       },
     );
     if (_shouldStop) return;
@@ -2851,6 +2874,7 @@ class LocalJobs extends ChangeNotifier {
             'countFrames': !job.remote,
             'keepPhotoMetadata': !job.remote && job.keepPhotoMetadata,
             'keepVideoMetadata': !job.remote && job.keepVideoMetadata,
+            'colorConversion': ?job.colorConversion,
           },
       }),
     );

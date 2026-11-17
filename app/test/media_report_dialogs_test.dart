@@ -39,7 +39,7 @@ void main() {
       'colorTagsConflict': true,
     },
   });
-  testWidgets('HEVC and MP3 conversion is explicit before Start at 200%', (
+  testWidgets('HDR and MP3 conversion is explicit before Start at 200%', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(320, 568);
@@ -51,7 +51,8 @@ void main() {
         ...(video.data['sourceMedia'] as Map).cast<String, Object?>(),
         'videoCodec': 'video/hevc',
         'audioCodec': 'audio/mpeg',
-        'bitDepth': 8,
+        'bitDepth': 10,
+        'colorConversion': 'hdr-to-sdr',
         'colorTagsConflict': false,
       },
     });
@@ -82,7 +83,11 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('review-hevc')));
     await tester.pumpAndSettle();
-    for (final label in ['HEVC/H.265 → H.264', 'MP3 → AAC, звук с потерями']) {
+    for (final label in [
+      'HEVC/H.265 → MP4 · H.264',
+      'MP3 → AAC, звук с потерями',
+      'HDR → SDR',
+    ]) {
       final row = find.textContaining(label);
       await tester.ensureVisible(row);
       await tester.pumpAndSettle();
@@ -97,6 +102,13 @@ void main() {
     await tester.tap(find.text('Назад'));
     await tester.pumpAndSettle();
     expect(await decision, isFalse);
+    await tester.tap(find.byKey(const Key('review-hevc')));
+    await tester.pumpAndSettle();
+    final confirm = find.text('Сжать с преобразованием');
+    expect(confirm.hitTestable(), findsOneWidget);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(await decision, isTrue);
     expect(tester.takeException(), isNull);
   });
 

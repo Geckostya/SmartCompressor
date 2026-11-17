@@ -28,5 +28,11 @@ internal data class SourceStamp(
         }.getOrNull()
 
         fun file(descriptor: ParcelFileDescriptor) = File("/proc/self/fd/${descriptor.fd}")
+
+        fun canReopen(descriptor: ParcelFileDescriptor): Boolean = try {
+            file(descriptor).inputStream().use { true }
+        } catch (_: java.io.FileNotFoundException) {
+            false
+        }
     }
 }
