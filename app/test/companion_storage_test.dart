@@ -27,7 +27,8 @@ void main() {
 
     Future<void> reopen() async {
       await server.close();
-      server = CompanionServer(root: root, worker: '')..loadStorage();
+      server = CompanionServer(root: root, worker: '');
+      await server.loadStorage();
     }
 
     setUp(() {
@@ -42,13 +43,41 @@ void main() {
     });
 
     test(
+      'streamed replay shares one open and ignores a torn UTF-8 tail',
+      () async {
+        final longName = 'Файл ${'я' * 40000}';
+        final row = jsonEncode({
+          'job': {
+            'id': ready,
+            'item': ready,
+            'state': 'ready',
+            'mime': 'video/mp4',
+            'bytes': 3,
+            'displayName': longName,
+          },
+        });
+        final committed = utf8.encode('$row\r\n');
+        await journal.writeAsBytes([...committed, 0xe2, 0x82], flush: true);
+        await Future.wait([server.loadStorage(), server.loadStorage()]);
+
+        expect(server.jobs.single['displayName'], longName);
+        expect(await journal.readAsBytes(), committed);
+        final report = await server.diagnosticReport();
+        expect(report.eventCount, 1);
+        expect(report.json, contains(ready));
+        expect(report.json, isNot(contains(longName)));
+        expect(server.storageLoaded, isTrue);
+      },
+    );
+
+    test(
       'clears only the chosen copy and retains its delivery record',
       () async {
         seed(ready, 'ready');
         seed(delivered, 'delivered');
         final other = File('${root.path}/$delivered/keep.txt')
           ..writeAsStringSync('unrelated');
-        server.loadStorage();
+        await server.loadStorage();
 
         server.clearResult(delivered);
         expect(server.reservedBytes, 3);
@@ -77,7 +106,7 @@ void main() {
 
       final handle = partial.openSync();
       try {
-        server.loadStorage();
+        await server.loadStorage();
         expect(server.jobs.single, containsPair('state', 'cancelled'));
         expect(partial.existsSync(), isTrue);
         expect(server.reservedBytes, 3);
@@ -99,7 +128,7 @@ void main() {
         File('${root.path}/$delivered/input.mp4')..writeAsBytesSync([6, 7]),
       ];
 
-      server.loadStorage();
+      await server.loadStorage();
       expect(server.reservedBytes, 10);
       expect(server.jobs.first, containsPair('retainedBytes', 0));
       expect(server.jobs.last, containsPair('retainedBytes', 3));
@@ -121,7 +150,7 @@ void main() {
       journal.writeAsStringSync('$entries\n');
       seed(ready, 'ready');
 
-      server.loadStorage();
+      await server.loadStorage();
       expect(server.paired, isFalse);
       expect(server.jobs.single, containsPair('state', 'ready'));
       expect(result(ready).readAsBytesSync(), [1, 2, 3]);
@@ -135,7 +164,7 @@ void main() {
 
     test('repeated shutdown releases the lock and preserves jobs', () async {
       seed(ready, 'ready');
-      server.loadStorage();
+      await server.loadStorage();
       final closing = server.close();
       expect(server.close(), same(closing));
 
@@ -165,7 +194,7 @@ void main() {
             'job': {'id': ready, 'state': phase, 'mime': 'video/mp4', 'bytes': 3},
           })}\n',
         );
-        server.loadStorage();
+        await server.loadStorage();
 
         expect(
           await server.cancelJob(ready),
@@ -195,7 +224,7 @@ void main() {
           'job': {'id': ready, 'state': 'queued', 'mime': 'video/mp4', 'bytes': 3},
         })}\n',
       );
-      server.loadStorage();
+      await server.loadStorage();
       final intact = journal.readAsStringSync();
       journal.writeAsStringSync('');
 
@@ -215,7 +244,7 @@ void main() {
     for (final phase in ['ready', 'delivered']) {
       test('local cancellation preserves a $phase result', () async {
         seed(ready, phase);
-        server.loadStorage();
+        await server.loadStorage();
         final originalJournal = journal.readAsStringSync();
 
         await expectLater(server.cancelJob(ready), throwsStateError);
@@ -225,26 +254,35 @@ void main() {
       });
     }
 
-    test('refuses to initialize over a missing journal with managed jobs', () {
-      seed(ready, 'ready');
-      final detached = journal.renameSync(
-        '${root.path}/journal-detached.jsonl',
-      );
+    test(
+      'refuses to initialize over a missing journal with managed jobs',
+      () async {
+        seed(ready, 'ready');
+        final detached = journal.renameSync(
+          '${root.path}/journal-detached.jsonl',
+        );
 
-      expect(server.loadStorage, throwsA(isA<FileSystemException>()));
-      expect(server.storageLoaded, isFalse);
-      expect(journal.existsSync(), isFalse);
-      expect(result(ready).readAsBytesSync(), [1, 2, 3]);
+        await expectLater(
+          server.loadStorage(),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(server.storageLoaded, isFalse);
+        expect(journal.existsSync(), isFalse);
+        expect(result(ready).readAsBytesSync(), [1, 2, 3]);
 
-      journal.createSync();
-      expect(server.loadStorage, throwsA(isA<FileSystemException>()));
-      expect(journal.lengthSync(), 0);
-      journal.deleteSync();
+        journal.createSync();
+        await expectLater(
+          server.loadStorage(),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(journal.lengthSync(), 0);
+        journal.deleteSync();
 
-      detached.renameSync(journal.path);
-      server.loadStorage();
-      expect(server.jobs.single, containsPair('state', 'ready'));
-    });
+        detached.renameSync(journal.path);
+        await server.loadStorage();
+        expect(server.jobs.single, containsPair('state', 'ready'));
+      },
+    );
 
     for (final sameLength in [false, true]) {
       test(
@@ -252,7 +290,7 @@ void main() {
         () async {
           seed(ready, 'ready');
           seed(delivered, 'delivered');
-          server.loadStorage();
+          await server.loadStorage();
           final previous = journal.readAsStringSync();
           final replacement = sameLength
               ? previous.replaceAll(
@@ -279,10 +317,10 @@ void main() {
       );
     }
 
-    test('finishes confirmed cleanup after reopening storage', () {
+    test('finishes confirmed cleanup after reopening storage', () async {
       seed(ready, 'ready', cleared: true);
       seed(delivered, 'delivered');
-      server.loadStorage();
+      await server.loadStorage();
 
       expect(result(ready).existsSync(), isFalse);
       expect(result(delivered).existsSync(), isTrue);
@@ -292,7 +330,7 @@ void main() {
     test('clearing history keeps managed files and unfinished jobs', () async {
       seed(ready, 'ready');
       seed(delivered, 'delivered');
-      server.loadStorage();
+      await server.loadStorage();
 
       server.clearHistory({ready, delivered});
       expect(result(ready).existsSync(), isTrue);
@@ -302,25 +340,28 @@ void main() {
         containsAll([ready, delivered]),
       );
       expect(server.clearableHistory, isEmpty);
-      expect(server.diagnosticReport().json, isNot(contains(delivered)));
+      expect(
+        (await server.diagnosticReport()).json,
+        isNot(contains(delivered)),
+      );
 
       await reopen();
       expect(server.jobs, hasLength(2));
-      expect(server.diagnosticReport().eventCount, 1);
-      expect(server.diagnosticReport().json, contains(ready));
+      expect((await server.diagnosticReport()).eventCount, 1);
+      expect((await server.diagnosticReport()).json, contains(ready));
     });
 
     test(
       'keeps new-job pause across restart and offline storage access',
       () async {
         expect(server.acceptingNew, isTrue);
-        server.acceptNew(false);
+        await server.acceptNew(false);
 
         await reopen();
         expect(server.acceptingNew, isFalse);
         expect(server.online, isFalse);
 
-        server.acceptNew(true);
+        await server.acceptNew(true);
         await reopen();
         expect(server.acceptingNew, isTrue);
       },

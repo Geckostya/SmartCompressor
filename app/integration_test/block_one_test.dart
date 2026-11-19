@@ -30,7 +30,7 @@ void main() {
         var server = CompanionServer(root: root, worker: worker);
         CompanionClient? client;
         try {
-          server.renameComputer('Рабочий ПК');
+          await server.renameComputer('Рабочий ПК');
           await server.start(InternetAddress.loopbackIPv4);
           final invitation = CompanionInvitation.parse(server.invite());
           expect(invitation.peer.computerName, 'Рабочий ПК');

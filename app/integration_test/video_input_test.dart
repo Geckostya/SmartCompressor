@@ -8,7 +8,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:smart_compressor/sha256.dart';
 
 import 'jpeg_stream_test.dart' show identifier;
-import 'support/hevc_video_fixture.dart';
+import 'support/native_video.dart';
 import 'video_color_test.dart' show withSource;
 
 const media = MethodChannel('smartcompressor/media');
@@ -66,8 +66,8 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets('H.264 with MP3 input preserves sound as AAC', (tester) async {
     await tester.runAsync(
-      () => encodeHevc(
-        base64Decode(fixtureH264Mp3),
+      () async => encodeHevc(
+        await readNativeVideo('h264-mp3.mp4'),
         label: 'h264-mp3',
         audioCodec: 'audio/mpeg',
         videoCodec: 'video/avc',
@@ -76,8 +76,8 @@ void main() {
   }, skip: !Platform.isAndroid);
   testWidgets('HEVC with MP3 input preserves sound as AAC', (tester) async {
     await tester.runAsync(
-      () => encodeHevc(
-        base64Decode(fixtureHevcMp3),
+      () async => encodeHevc(
+        await readNativeVideo('hevc8-mp3.mp4'),
         label: 'mp3',
         audioCodec: 'audio/mpeg',
       ),
@@ -86,27 +86,25 @@ void main() {
   testWidgets('HEVC Main hvc1 input preserves frames color and AAC', (
     tester,
   ) async {
-    await tester.runAsync(() => encodeHevc(base64Decode(fixtureHevc8Hvc1)));
+    await tester.runAsync(
+      () async => encodeHevc(await readNativeVideo('hevc8-hvc1.mp4')),
+    );
   }, skip: !Platform.isAndroid);
 
   for (final entry in [
-    (name: '10-bit SDR', encoded: fixtureHevc10Sdr, message: '10-бит'),
-    (name: 'subtitle track', encoded: fixtureHevcSubtitles, message: 'дорож'),
-    (
-      name: 'unconfirmed color',
-      encoded: fixtureHevcUnspecified,
-      message: 'цвет',
-    ),
+    (name: '10-bit SDR', file: 'hevc10-sdr.mp4', message: '10-бит'),
+    (name: 'subtitle track', file: 'hevc8-subtitles.mp4', message: 'дорож'),
+    (name: 'unconfirmed color', file: 'hevc8-unspecified.mp4', message: 'цвет'),
   ]) {
     testWidgets('HEVC ${entry.name} is refused without silent loss', (
       tester,
     ) async {
       await tester.runAsync(() async {
+        final bytes = await readNativeVideo(entry.file);
         final root = (await media.invokeMethod<String>('storageRoot'))!;
         final id = identifier();
         final dir = Directory('$root/media/fixture-$id')
           ..createSync(recursive: true);
-        final bytes = base64Decode(entry.encoded);
         final source = File('${dir.path}/input.mp4')
           ..writeAsBytesSync(bytes, flush: true);
         try {
@@ -141,37 +139,40 @@ void main() {
     tester,
   ) async {
     await tester.runAsync(
-      () =>
-          withSource(base64Decode(fixtureHevc10Hdr), (id, root, staged) async {
-            expect((staged['media'] as Map)['colorConversion'], 'hdr-to-sdr');
-            await expectLater(
-              media.invokeMethod<void>('checkLocalVideo', {'id': id}),
-              throwsA(
-                isA<PlatformException>().having(
-                  (e) => e.code,
-                  'code',
-                  'local_video_color_unsupported',
-                ),
-              ),
-            );
-          }),
+      () async => withSource(await readNativeVideo('hevc10-hdr.mp4'), (
+        id,
+        root,
+        staged,
+      ) async {
+        expect((staged['media'] as Map)['colorConversion'], 'hdr-to-sdr');
+        await expectLater(
+          media.invokeMethod<void>('checkLocalVideo', {'id': id}),
+          throwsA(
+            isA<PlatformException>().having(
+              (e) => e.code,
+              'code',
+              'local_video_color_unsupported',
+            ),
+          ),
+        );
+      }),
     );
   }, skip: !Platform.isAndroid);
 
   for (final candidate in [
-    (name: 'HEVC', encoded: fixtureHevc8Hvc1),
-    (name: 'MP3 audio', encoded: fixtureH264Mp3),
+    (name: 'HEVC', file: 'hevc8-hvc1.mp4'),
+    (name: 'MP3 audio', file: 'h264-mp3.mp4'),
   ]) {
     testWidgets(
       '${candidate.name} returned as output is rejected before publication',
       (tester) async {
         await tester.runAsync(
-          () => withSource(base64Decode(fixtureHevc8Hvc1), (
+          () async => withSource(await readNativeVideo('hevc8-hvc1.mp4'), (
             id,
             root,
             staged,
           ) async {
-            final bytes = base64Decode(candidate.encoded);
+            final bytes = await readNativeVideo(candidate.file);
             final request = <String, Object?>{
               'id': id,
               'attempt': identifier(),

@@ -14,7 +14,7 @@ import 'package:smart_compressor/sha256.dart';
 
 const media = MethodChannel('smartcompressor/media');
 const enabled = bool.fromEnvironment('SC_COLOR_REVIEW');
-const caseRoot = String.fromEnvironment(
+const caseLocation = String.fromEnvironment(
   'SC_COLOR_CASES_DIR',
   defaultValue:
       '/sdcard/Android/data/com.example.smart_compressor/files/colorcases',
@@ -35,6 +35,9 @@ void main() {
     (tester) async {
       await tester.runAsync(() async {
         final root = (await media.invokeMethod<String>('storageRoot'))!;
+        final caseRoot = caseLocation.startsWith('/')
+            ? caseLocation
+            : '$root/$caseLocation';
         final cases = jsonDecode(
           await File('$caseRoot/manifest.json').readAsString(),
         ) as List;

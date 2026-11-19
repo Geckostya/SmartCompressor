@@ -11,6 +11,7 @@ import android.util.AtomicFile
 import org.json.JSONObject
 import java.io.Closeable
 import java.io.File
+import java.io.FileNotFoundException
 
 /** Durable URI/revision recipes. FD numbers are process-local and NEVER journaled.
  * A regular seekable whole-file descriptor pins an inode while a codec reads it.
@@ -89,7 +90,13 @@ internal class SourceAccess(private val context: Context, private val root: File
         val record = read(id)
         if (!record.getBoolean("direct")) throw MediaProblem("working_copy_required", "Подтвердите создание рабочей копии этого файла.")
         val uri = Uri.parse(record.getString("uri"))
-        val descriptor = resolver.openFileDescriptor(view(uri), "r")
+        val descriptor = try {
+            resolver.openFileDescriptor(view(uri), "r")
+        } catch (_: FileNotFoundException) {
+            null
+        } catch (_: SecurityException) {
+            throw MediaProblem("source_missing", "Доступ к исходнику потерян. Выберите его снова.")
+        }
             ?: throw MediaProblem("source_missing", "Исходник недоступен. Выберите его снова.")
         val stamp = SourceStamp.read(descriptor)
         if (stamp == null || stamp.signature != record.getString("signature")) {

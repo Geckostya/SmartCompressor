@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -9,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:smart_compressor/destination_dialog.dart';
 import 'package:smart_compressor/gallery_destination.dart';
+import 'package:smart_compressor/local_jobs.dart';
 import 'package:smart_compressor/main.dart';
 import 'package:smart_compressor/sha256.dart';
 
@@ -169,6 +171,112 @@ Future<void> fixture(
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('cancel a queued retry while the head uses the Android encoder', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final root = (await channel.invokeMethod<String>('storageRoot'))!;
+      final store = await Directory.systemTemp.createTemp('sc-queue-test-');
+      final fixture = Directory('$root/media/fixture-${jpeg.identifier()}')
+        ..createSync(recursive: true);
+      final bytes = jpeg.orientedJpeg(6);
+      Map<String, Object?> source(String name) {
+        File('${fixture.path}/$name').writeAsBytesSync(bytes);
+        return {
+          'uri':
+              'content://com.example.smart_compressor.media'
+              '/working_media/${fixture.uri.pathSegments.lastWhere((s) => s.isNotEmpty)}/$name',
+          'name': name,
+          'mime': 'image/jpeg',
+          'bytes': bytes.length,
+        };
+      }
+
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const codec = StandardMethodCodec();
+      final reachedEncoder = Completer<void>();
+      final encodeHead = Completer<void>();
+      final encoded = <Object?>[];
+      Map<Object?, Object?>? nativeResult;
+      final jobs = LocalJobs();
+      final ids = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'storageRoot') return store.path;
+        if (call.method == 'encode') {
+          final id = (call.arguments as Map)['id'];
+          encoded.add(id);
+          if (encoded.length == 1) {
+            throw PlatformException(code: 'encode_failed');
+          }
+          if (!reachedEncoder.isCompleted) reachedEncoder.complete();
+          await encodeHead.future;
+        }
+        final reply = await messenger.delegate.send(
+          channel.name,
+          codec.encodeMethodCall(call),
+        );
+        if (reply == null) throw MissingPluginException();
+        final result = codec.decodeEnvelope(reply);
+        if (call.method == 'encode') {
+          nativeResult = result as Map<Object?, Object?>;
+        }
+        return result;
+      });
+      Future<void> start({bool wait = true}) => jobs.start(
+        photoCompact: false,
+        videoCompact: false,
+        keepPhotoMetadata: true,
+        waitForCompletion: wait,
+      );
+      Future<void> finishHead() async {
+        if (!encodeHead.isCompleted) encodeHead.complete();
+        for (var i = 0; i < 500 && jobs.busy; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      }
+
+      try {
+        await jobs.initialize();
+        await jobs.selectResolvedCatalog([source('Retry.jpg')]);
+        ids.add(jobs.items.single.id);
+        await start();
+        final failed = jobs.items.single;
+        expect(failed.phase, LocalPhase.failed);
+        expect(failed.attempt, isNotNull);
+
+        await jobs.selectResolvedCatalog([source('Head.jpg')]);
+        final head = jobs.items.last.id;
+        ids.add(head);
+        await start(wait: false);
+        await reachedEncoder.future.timeout(const Duration(seconds: 15));
+        await jobs.retry(failed, waitForCompletion: false);
+        expect(jobs.items.first.phase, LocalPhase.queued);
+        await jobs.cancelItem(jobs.items.first);
+        expect(jobs.items.first.phase, LocalPhase.cancelled);
+        expect(jobs.activeId, head);
+        await finishHead();
+        expect(jobs.busy, isFalse);
+        expect(encoded, ids);
+        expect(
+          jobs.items.last.phase,
+          isIn([LocalPhase.review, LocalPhase.saved]),
+        );
+        expect(jobs.items.last.data['resultSha256'], nativeResult?['sha256']);
+        expect(nativeResult?['sha256'], matches(r'^[0-9a-f]{64}$'));
+      } finally {
+        await finishHead();
+        jobs.dispose();
+        messenger.setMockMethodCallHandler(channel, null);
+        for (final id in ids) {
+          await channel.invokeMethod<void>('release', {'id': id});
+        }
+        await fixture.delete(recursive: true);
+        await store.delete(recursive: true);
+      }
+    });
+  }, skip: !Platform.isAndroid);
 
   for (final video in [false, true]) {
     testWidgets(
@@ -657,6 +765,43 @@ void main() {
     },
     skip: !Platform.isAndroid,
   );
+
+  testWidgets('a removed direct source is reported as source_missing', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final root = (await channel.invokeMethod<String>('storageRoot'))!;
+      final id = jpeg.identifier();
+      final fixture = Directory('$root/media/fixture-$id')
+        ..createSync(recursive: true);
+      final input = File('${fixture.path}/input.jpg')
+        ..writeAsBytesSync(jpeg.orientedJpeg(6), flush: true);
+      final uri =
+          'content://com.example.smart_compressor.media'
+          '/working_media/fixture-$id/input.jpg';
+      try {
+        final source = await channel.invokeMapMethod<String, Object?>(
+          'prepareMetadata',
+          {'id': id, 'uri': uri},
+        );
+        expect(source?['requiresWorkingCopy'], isFalse);
+        input.deleteSync();
+        await expectLater(
+          channel.invokeMethod<void>('prepareUse', {'id': id, 'copy': false}),
+          throwsA(
+            isA<PlatformException>().having(
+              (e) => e.code,
+              'code',
+              'source_missing',
+            ),
+          ),
+        );
+      } finally {
+        await channel.invokeMethod<void>('release', {'id': id});
+        fixture.deleteSync(recursive: true);
+      }
+    });
+  }, skip: !Platform.isAndroid);
 
   testWidgets(
     'prepare pending destination intent for cold restart of the normal app',

@@ -11,8 +11,8 @@ import 'package:smart_compressor/main.dart';
 import 'package:smart_compressor/media_viewer.dart';
 import 'package:smart_compressor/sha256.dart';
 
-import 'support/comparison_video_fixture.dart';
 import 'support/jpeg_fixture.dart';
+import 'support/native_video.dart';
 
 /// Real Android FileProvider, region decoder, ExoPlayer and textures. The host
 /// runner must verify an owned AVD and explicitly target its emulator serial.
@@ -32,6 +32,7 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
   testWidgets('real Android comparison $label', (tester) async {
+    final movie = await readNativeVideo('comparison.mp4');
     final root = (await media.invokeMethod<String>('storageRoot'))!;
     final id = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
     final fixtureName = 'fixture-comparison-$id';
@@ -40,7 +41,6 @@ void main() {
     final output = await Directory('$root/comparison-avd-review/$label')
         .create(recursive: true);
     final jpeg = base64Decode(jpegQuadrantsBase64);
-    final movie = base64Decode(comparisonVideoBase64);
     for (final side in ['original', 'copy']) {
       await File('${fixture.path}/$side.jpg').writeAsBytes(jpeg);
       await File('${fixture.path}/$side.mp4').writeAsBytes(movie);

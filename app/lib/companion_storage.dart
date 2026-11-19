@@ -137,8 +137,20 @@ class CompanionStorage extends ChangeNotifier {
     },
   );
 
+  Future<CompanionServer> _load(CompanionStorageSettings settings) async {
+    final opened = _make(settings);
+    try {
+      await opened.loadStorage();
+      if (_closed) throw StateError('Хранилище закрыто.');
+      return opened;
+    } catch (_) {
+      await opened.close();
+      rethrow;
+    }
+  }
+
   Future<void> initialize() async {
-    if (initialized || _closed) return;
+    if (initialized || busy || _closed) return;
     busy = true;
     try {
       settingsDirectory.createSync(recursive: true);
@@ -167,7 +179,7 @@ class CompanionStorage extends ChangeNotifier {
           jsonDecode(_file.readAsStringSync()) as Map<String, dynamic>,
         );
         _readable = true;
-        server = _make(value)..loadStorage();
+        server = await _load(value);
       } else {
         _readable = true;
         final legacy = Directory(value.root);
@@ -242,14 +254,15 @@ class CompanionStorage extends ChangeNotifier {
       limits: next.limits,
     );
     try {
-      opened.loadStorage();
+      await opened.loadStorage();
+      if (_closed) throw StateError('Хранилище закрыто.');
       _atomicSettings(marker, {'schema': 1, 'id': id});
       _atomicSettings(_file, next.toJson());
       value = next;
     } finally {
       await opened.close();
     }
-    server = _make(value)..loadStorage();
+    server = await _load(value);
   }
 
   Future<bool> _perform(Future<void> Function() action) async {
@@ -349,7 +362,7 @@ class CompanionStorage extends ChangeNotifier {
         target.resolveSymbolicLinksSync(),
         value.storeId!,
       );
-      opened = _make(next)..loadStorage();
+      opened = await _load(next);
       _atomicSettings(_file, next.toJson());
       value = next;
       server = opened;
@@ -358,7 +371,7 @@ class CompanionStorage extends ChangeNotifier {
     } catch (_) {
       await opened?.close();
       value = oldSettings;
-      server = _make(oldSettings)..loadStorage();
+      if (!_closed) server = await _load(oldSettings);
       rethrow;
     }
   });
@@ -438,7 +451,7 @@ class CompanionStorage extends ChangeNotifier {
     server = null;
     CompanionServer? opened;
     try {
-      opened = _make(next)..loadStorage();
+      opened = await _load(next);
       _atomicSettings(_file, next.toJson());
       value = next;
       server = opened;
@@ -463,7 +476,7 @@ class CompanionStorage extends ChangeNotifier {
     if (value.storeId == null) throw StateError('Выберите хранилище.');
     await server?.close();
     server = null;
-    server = _make(value)..loadStorage();
+    server = await _load(value);
   });
   Future<bool> saveOptions({
     required CompanionLimits limits,

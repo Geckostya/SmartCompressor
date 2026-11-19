@@ -7,9 +7,14 @@ import 'media_catalog.dart';
 import 'media_viewer.dart';
 
 class MediaPickerResult {
-  const MediaPickerResult(this.entries, {this.systemPicker = false});
+  const MediaPickerResult(
+    this.entries, {
+    this.systemPicker = false,
+    this.resolved = const [],
+  });
   final List<MediaEntry> entries;
   final bool systemPicker;
+  final List<Map<String, Object?>> resolved;
 }
 
 class MediaPickerPage extends StatefulWidget {
@@ -254,9 +259,19 @@ class _MediaPickerPageState extends State<MediaPickerPage>
       final version = ++_resolveVersion;
       setState(() => _resolving = true);
       try {
-        await _catalog.resolve(
+        final rows = await _catalog.resolve(
           result.entries.map((e) => e.uri).toList(),
           cancelled: () => !mounted || version != _resolveVersion,
+        );
+        final names = {
+          for (final entry in result.entries) entry.uri: entry.name,
+        };
+        result = MediaPickerResult(
+          result.entries,
+          resolved: [
+            for (final row in rows)
+              {...row, 'name': names[row['uri']] ?? row['name']},
+          ],
         );
       } catch (_) {
         if (!mounted || version != _resolveVersion) return;

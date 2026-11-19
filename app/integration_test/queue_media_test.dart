@@ -8,7 +8,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:smart_compressor/sha256.dart';
 
 import 'jpeg_stream_test.dart' as jpeg;
-import 'support/hevc_video_fixture.dart';
+import 'support/native_video.dart';
 import 'support/color_video_fixture.dart';
 import 'support/jpeg_fixture.dart';
 
@@ -365,20 +365,19 @@ void main() {
       skip: !Platform.isAndroid,
     );
   }
-  for (final entry in {
-    'avc': consistentVideoBase64,
-    'hevc': fixtureHevc8Hvc1,
-  }.entries) {
+  for (final codec in ['avc', 'hevc']) {
     for (final keep in [false, true]) {
       for (final copy in [false, true]) {
         testWidgets(
-          '${entry.key} date/GPS actual export keep=$keep copy=$copy and streaming preview',
+          '$codec date/GPS actual export keep=$keep copy=$copy and streaming preview',
           (tester) async {
             await tester.runAsync(
-              () => fixture(
+              () async => fixture(
                 captureFixture(
-                  base64Decode(entry.value),
-                  quickTimeItems: entry.key == 'hevc',
+                  codec == 'hevc'
+                      ? await readNativeVideo('hevc8-hvc1.mp4')
+                      : base64Decode(consistentVideoBase64),
+                  quickTimeItems: codec == 'hevc',
                 ),
                 'mp4',
                 (root, id, source, uri) async {
@@ -455,14 +454,14 @@ void main() {
                     final folder = Directory('$root/queue-review')
                       ..createSync(recursive: true);
                     await output.copy(
-                      '${folder.path}/followup-${entry.key}-${copy ? 'copy' : 'direct'}-${keep ? 'keep' : 'strip'}.mp4',
+                      '${folder.path}/followup-$codec-${copy ? 'copy' : 'direct'}-${keep ? 'keep' : 'strip'}.mp4',
                     );
                     await source.copy(
-                      '${folder.path}/followup-${entry.key}-source.mp4',
+                      '${folder.path}/followup-$codec-source.mp4',
                     );
                   }
                   debugPrint(
-                    'SC_QUEUE_MEDIA ${jsonEncode({'case': '${entry.key}-$keep', 'metadata': selected['timings'], 'prepare': prepared['timings'], 'encodeMs': watch.elapsedMilliseconds, 'bytesIn': source.lengthSync(), 'bytesOut': output.lengthSync(), 'backend': result['codecBackend']})}',
+                    'SC_QUEUE_MEDIA ${jsonEncode({'case': '$codec-$keep', 'metadata': selected['timings'], 'prepare': prepared['timings'], 'encodeMs': watch.elapsedMilliseconds, 'bytesIn': source.lengthSync(), 'bytesOut': output.lengthSync(), 'backend': result['codecBackend']})}',
                   );
                   expect(
                     Sha256.of(source.readAsBytesSync()),
@@ -475,8 +474,7 @@ void main() {
           skip:
               !Platform.isAndroid ||
               (const String.fromEnvironment('SC_QUEUE_VIDEO_KIND').isNotEmpty &&
-                  const String.fromEnvironment('SC_QUEUE_VIDEO_KIND') !=
-                      entry.key),
+                  const String.fromEnvironment('SC_QUEUE_VIDEO_KIND') != codec),
         );
       }
     }

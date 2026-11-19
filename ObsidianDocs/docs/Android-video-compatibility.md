@@ -6,6 +6,8 @@ Android определяет контейнер по содержимому и �
 
 ## Воспроизведение
 
+Для прогона как в CI подготовьте синтетический корпус первой командой ниже. После сборки debug APK выполните из корня репозитория `python app/tool/stage-android-video.py --serial emulator-5554 --apk app/build/app/outputs/flutter-apk/app-debug.apk --compat <папка>`, затем `bash app/tool/verify-android-video.sh`. Скрипт проверяет сравнение с нативными декодерами, смешанную очередь MediaStore и набор цветовых и контейнерных случаев. На эмуляторе разрешение видео выдаётся только тестовому приложению.
+
 - На машине с Python и FFmpeg запустите `python app/tool/generate-video-compatibility.py --out <папка>`. Генератор создаёт только синтетические материалы. Для тестов Android загрузите содержимое папки в доступную тестовому приложению папку на одноразовом AVD. SHA-256 исходников можно сверить после передачи.
 - Из `app` запустите `flutter test --no-uninstall integration_test/color_vui_regression_test.dart -d <AVD> --dart-define=SC_COLOR_REVIEW=true --dart-define=SC_COLOR_CASES_DIR=<папка-на-AVD>`. Для HDR и проверки диапазона в манифесте указаны допустимые ошибки конкретного устройства. Успех теста сам по себе не доказывает успешный encode этих файлов.
 - Выгрузите синтетические входы, копии и `reports.json` в одну папку и запустите `python app/tool/verify-video-compatibility.py --evidence <папка>`. Проверка полностью декодирует копии и измеряет PTS, SAR, ориентацию, звук, метаданные и контрольные пиксели. FFmpeg нужен только на тестовой машине.

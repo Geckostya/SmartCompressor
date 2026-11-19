@@ -78,14 +78,15 @@ void main() {
     final root = Directory.systemTemp.createTempSync('sc-identity-test-');
     var server = CompanionServer(root: root, worker: '');
     try {
-      server.renameComputer('Рабочая станция');
+      await server.renameComputer('Рабочая станция');
       await server.close();
       File('${root.path}/journal.jsonl').writeAsStringSync(
         '${jsonEncode({'peer': 'c' * 64, 'phoneName': 'Телефон Анны'})}\n',
         mode: FileMode.append,
         flush: true,
       );
-      server = CompanionServer(root: root, worker: '')..loadStorage();
+      server = CompanionServer(root: root, worker: '');
+      await server.loadStorage();
       expect(server.computerName, 'Рабочая станция');
       expect(server.phoneName, 'Телефон Анны');
       await server.revoke();
@@ -95,7 +96,8 @@ void main() {
         mode: FileMode.append,
         flush: true,
       );
-      server = CompanionServer(root: root, worker: '')..loadStorage();
+      server = CompanionServer(root: root, worker: '');
+      await server.loadStorage();
       expect(server.computerName, 'Рабочая станция');
       expect(server.paired, isFalse);
       expect(server.phoneName, isNull);

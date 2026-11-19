@@ -12,9 +12,90 @@ import 'package:smart_compressor/companion_server.dart';
 import 'package:smart_compressor/sha256.dart';
 
 import 'support/workspace_ready.dart';
+import 'support/paused_file.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('finishing one download does not interrupt verification of another', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final root = await Directory.systemTemp.createTemp(
+        'sc-overlapping-return-',
+      );
+      final worker =
+          '${File(Platform.resolvedExecutable).parent.path}/sc_media_worker.exe';
+      final id = 'a' * 32;
+      final token = 'b' * 43;
+      final owner = Sha256.of(ascii.encode(token));
+      final bytes = List<int>.filled(160 * 1024, 7);
+      final digest = Sha256.of(bytes);
+      final result = File('${root.path}/$id/result.jpg');
+      await result.parent.create();
+      await result.writeAsBytes(bytes, flush: true);
+      await File('${root.path}/journal.jsonl').writeAsString(
+        '${jsonEncode({'peer': owner})}\n${jsonEncode({
+          'job': {'id': id, 'owner': owner, 'mime': 'image/jpeg', 'state': 'ready', 'bytes': bytes.length, 'resultBytes': bytes.length, 'resultSha256': digest},
+        })}\n',
+        flush: true,
+      );
+      final blocked = Completer<void>();
+      final release = Completer<void>();
+      final server = CompanionServer(root: root, worker: worker);
+      try {
+        await IOOverrides.runWithIOOverrides(
+          () async {
+            await server.start(InternetAddress.loopbackIPv4);
+            final peer = CompanionPeer(
+              server.address!,
+              server.certificateDigest!,
+              token,
+            );
+            final verifier = CompanionClient(peer);
+            final other = CompanionClient(peer);
+            final checked = File('${root.path}/verified.jpg');
+            final ordinary = File('${root.path}/ordinary.jpg');
+            final verification = verifier
+                .download(
+                  id,
+                  checked,
+                  bytes.length,
+                  digest,
+                  verifyStoredResult: true,
+                )
+                .then<Object?>((_) => null, onError: (Object error) => error);
+            Object? progress;
+            try {
+              await blocked.future.timeout(const Duration(seconds: 10));
+              await other.download(id, ordinary, bytes.length, digest);
+              progress = (await other.status(id))['verificationBytes'];
+            } finally {
+              release.complete();
+              final failure = await verification;
+              verifier.close();
+              other.close();
+              expect(failure, isNull);
+            }
+            expect(progress, 0);
+            expect(await checked.readAsBytes(), bytes);
+            expect(await ordinary.readAsBytes(), bytes);
+          },
+          PausedFileOverride(
+            result.path,
+            beforeRead: () async {
+              if (blocked.isCompleted) return;
+              blocked.complete();
+              await release.future;
+            },
+          ),
+        );
+      } finally {
+        await server.close();
+        await root.delete(recursive: true);
+      }
+    });
+  }, skip: !Platform.isWindows);
 
   testWidgets('launches into the platform entry point', (tester) async {
     try {
@@ -415,7 +496,7 @@ void main() {
         received = null;
         await server.close();
         server = CompanionServer(root: root, worker: worker);
-        server.loadStorage();
+        await server.loadStorage();
         expect(server.jobs.single['state'], 'cancelled');
         expect(server.reservedBytes, 0);
       } finally {

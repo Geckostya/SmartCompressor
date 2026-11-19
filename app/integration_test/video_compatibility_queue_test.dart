@@ -15,33 +15,50 @@ void main() {
     'MediaStore MOV and WebM survive a per-file failure, export and comparison',
     (tester) async {
       await tester.runAsync(() async {
-        final page = (await _media.invokeMapMethod<String, Object?>(
-          'catalogPage',
-          {'kind': 'video', 'sort': 'newest', 'offset': 0, 'limit': 60},
-        ))!;
-        final rows = {
-          for (final row in (page['items'] as List).cast<Map>())
-            if ((row['name'] as String).startsWith(_prefix))
-              (row['name'] as String).substring(_prefix.length):
-                  row['uri'] as String,
-        };
         const names = ['mov-pcm.mov', 'extra-track.mp4', 'webm-vp9-opus.webm'];
-        expect(rows.keys, containsAll(names));
+        final rows = <String, String>{};
+        final scan = Stopwatch()..start();
+        do {
+          final page = (await _media.invokeMapMethod<String, Object?>(
+            'catalogPage',
+            {'kind': 'video', 'sort': 'newest', 'offset': 0, 'limit': 60},
+          ))!;
+          for (final row in (page['items'] as List).cast<Map>()) {
+            final name = row['name'] as String;
+            if (name.startsWith(_prefix)) {
+              rows[name.substring(_prefix.length)] = row['uri'] as String;
+            }
+          }
+          if (names.every(rows.containsKey)) break;
+          await Future<void>.delayed(const Duration(seconds: 1));
+        } while (scan.elapsed < const Duration(seconds: 30));
+        expect(rows.keys, containsAll(names), reason: 'MediaStore video scan');
         final jobs = LocalJobs();
         try {
           await jobs.initialize();
           await jobs.selectCatalog(names.map((name) => rows[name]!).toList());
           LocalItem job(String name) =>
               jobs.items.lastWhere((item) => item.uri == rows[name]);
-          if (job(names[0]).data['requiresWorkingCopy'] == true) {
-            await jobs.prepareWorkingCopy(job(names[0]));
+          // MediaStore may expose a non-seekable descriptor for any input.
+          // Explicitly stage it so track and codec checks run on the bytes.
+          for (final name in names) {
+            final item = job(name);
+            if (item.phase == LocalPhase.ready &&
+                item.data['requiresWorkingCopy'] == true) {
+              await jobs.prepareWorkingCopy(item);
+            }
           }
           expect(
             job(names[0]).sourceMedia?.text('audioCodec'),
             'audio/raw',
             reason: job(names[0]).error,
           );
-          expect(job(names[1]).phase, LocalPhase.failed);
+          expect(
+            job(names[1]).phase,
+            LocalPhase.failed,
+            reason: job(names[1]).error,
+          );
+          expect(job(names[1]).data['errorCode'], 'unsupported_media');
           expect(
             job(names[2]).sourceMedia?.text('videoCodec'),
             'video/x-vnd.on2.vp9',

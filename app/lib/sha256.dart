@@ -88,6 +88,17 @@ final class Sha256 {
 
   static String of(List<int> bytes) => (Sha256()..add(bytes)).close();
 
+  /// Digest of the bytes seen so far, leaving this stream open for appends.
+  String snapshot() {
+    if (_hex case final digest?) return digest;
+    final copy = Sha256()
+      .._length = _length
+      .._pending = _pending;
+    copy._state.setAll(0, _state);
+    copy._tail.setAll(0, _tail);
+    return copy.close();
+  }
+
   void add(List<int> bytes) {
     if (_hex != null) throw StateError('Hash is finalized');
     _length += bytes.length;

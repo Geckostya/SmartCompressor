@@ -51,6 +51,78 @@ void main() {
     root.deleteSync(recursive: true);
   });
 
+  testWidgets('gallery selection is resolved once before staging', (
+    tester,
+  ) async {
+    File('${root.path}/jobs.jsonl').writeAsStringSync('');
+    const row = {
+      'uri': 'content://fixture/selected',
+      'name': 'Выбранный.jpg',
+      'mime': 'image/jpeg',
+      'bytes': 1000,
+    };
+    final resolutions = <Object?>[];
+    final staged = <Object?>[];
+    messenger.setMockMethodCallHandler(media, (call) async {
+      switch (call.method) {
+        case 'storageRoot':
+          return root.path;
+        case 'catalogAccess':
+          return {'images': 'full', 'videos': 'full'};
+        case 'catalogPage':
+          return {
+            'items': [row],
+            'hasMore': false,
+          };
+        case 'catalogResolve':
+          resolutions.add(call.arguments);
+          return [row];
+        case 'prepareMetadata':
+          staged.add(call.arguments);
+          return {...row, 'sha256': 'd' * 64, 'width': 40, 'height': 30};
+        default:
+          return null;
+      }
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SmartCompressorApp.theme,
+        home: const LocalWorkspace(),
+      ),
+    );
+    final pick = find.byKey(const Key('pick-media'));
+    await pumpUntil(
+      tester,
+      () => tester.widget<FilledButton>(pick).onPressed != null,
+    );
+    await tester.tap(pick);
+    await tester.pumpAndSettle();
+    final selected = find.text('Выбранный.jpg');
+    await tester.ensureVisible(selected);
+    await tester.pumpAndSettle();
+    await tester.tap(selected);
+    await tester.pumpAndSettle();
+    final confirm = find.text('Продолжить');
+    await tester.ensureVisible(confirm);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
+    await pumpUntil(tester, () => staged.isNotEmpty);
+    await pumpUntil(
+      tester,
+      () =>
+          pick.evaluate().isNotEmpty &&
+          tester.widget<FilledButton>(pick).onPressed != null,
+    );
+    expect(find.text('Выбранный.jpg'), findsWidgets);
+    expect(resolutions, [
+      containsPair('uris', [row['uri']]),
+    ]);
+    expect(staged, [containsPair('uri', row['uri'])]);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
   testWidgets(
     'interrupted selection and queued batch keep recovery and ownership',
     (tester) async {
@@ -132,18 +204,8 @@ void main() {
           home: const LocalWorkspace(),
         ),
       );
-      Future<void> pumpUntil(bool Function() ready) async {
-        for (var i = 0; i < 100; i++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 10)),
-          );
-          await tester.pump();
-          if (ready()) return;
-        }
-        fail('Timed out waiting for fixture state');
-      }
-
       await pumpUntil(
+        tester,
         () =>
             tester
                 .widget<FilledButton>(find.byKey(const Key('pick-media')))
@@ -154,6 +216,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Выбрать через Android'));
       await pumpUntil(
+        tester,
         () => calls.any((call) => call.method == 'prepareMetadata'),
       );
       expect(find.byKey(const Key('pick-media')), findsOneWidget);
@@ -163,12 +226,16 @@ void main() {
       await tester.ensureVisible(cancel);
       await tester.pump();
       await tester.tap(cancel);
-      await pumpUntil(() => staging.isCompleted);
+      await pumpUntil(tester, () => staging.isCompleted);
       await pumpUntil(
+        tester,
         () => find.text('Отменить добавление').evaluate().isEmpty,
       );
       // Wait for the durable cancellation and release to finish before disposal.
-      await pumpUntil(() => calls.any((call) => call.method == 'release'));
+      await pumpUntil(
+        tester,
+        () => calls.any((call) => call.method == 'release'),
+      );
       expect(calls.where((call) => call.method == 'cancel'), hasLength(1));
       expect(
         calls.where((call) => call.method == 'prepareMetadata'),
@@ -187,10 +254,21 @@ void main() {
       expect(priorRecords.last['phase'], 'ready');
       await tester.tap(find.byKey(const ValueKey('workspace-destination-1')));
       await tester.pump();
-      await pumpUntil(() => find.text('Отменено').evaluate().isEmpty);
+      await pumpUntil(tester, () => find.text('Отменено').evaluate().isEmpty);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     },
   );
+}
+
+Future<void> pumpUntil(WidgetTester tester, bool Function() ready) async {
+  for (var i = 0; i < 100; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
+    if (ready()) return;
+  }
+  fail('Timed out waiting for fixture state');
 }

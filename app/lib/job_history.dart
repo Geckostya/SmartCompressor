@@ -1,4 +1,23 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+/// The final unterminated record may be a torn write.
+Stream<Uint8List> completeJournalRecords(File file, int length) async* {
+  if (length == 0) return;
+  final record = BytesBuilder(copy: false);
+  await for (final chunk in file.openRead(0, length)) {
+    var start = 0;
+    var newline = chunk.indexOf(10);
+    while (newline != -1) {
+      record.add(chunk.sublist(start, newline + 1));
+      yield record.takeBytes();
+      start = newline + 1;
+      newline = chunk.indexOf(10, start);
+    }
+    if (start < chunk.length) record.add(chunk.sublist(start));
+  }
+}
 
 final _jobId = RegExp(r'^[a-f0-9]{32}$');
 
@@ -149,38 +168,67 @@ final class DiagnosticReport {
   }) {
     final events = <Map<String, Object>>[];
     for (final line in lines) {
-      final entry = jsonDecode(line);
-      if (entry is! Map<String, dynamic>) continue;
-      final Iterable<Object?> rows = companion
-          ? [entry['job']]
-          : androidJournalItems(entry);
-      for (final row in rows) {
-        if (row is! Map<String, dynamic>) continue;
-        final id = _identifier(row['id']);
-        final phase = row[companion ? 'state' : 'phase'];
-        if (id == null || hidden.contains(id) || !_phases.contains(phase)) {
-          continue;
-        }
-        final item = companion ? _identifier(row['item']) : id;
-        final attempt = _identifier(row['attempt']) ?? (companion ? id : null);
-        final reason = companion ? row['error'] : row['errorCode'];
-        events.add({
-          'sequence': events.length + 1,
-          if (companion) 'job': id,
-          'item': ?item,
-          'attempt': ?attempt,
-          'phase': phase as String,
-          'route': companion || row['peerKey'] != null ? 'computer' : 'phone',
-          if (reason != null)
-            'reason': diagnosticReason(reason)
-          else if (!companion && row['error'] != null)
-            'reason': 'legacy_error',
-          if (row['receiptPending'] == true) 'receiptPending': true,
-          if (row['remoteReady'] == true) 'remoteReady': true,
-          if (row['resultCleared'] == true) 'resultCleared': true,
-        });
-      }
+      _addEvents(events, line, companion, hidden);
     }
+    return _encode(events, companion);
+  }
+
+  static Future<DiagnosticReport> fromJournalFile(
+    File file,
+    int length, {
+    required bool companion,
+    required Set<String> hidden,
+  }) async {
+    final events = <Map<String, Object>>[];
+    await for (final record in completeJournalRecords(file, length)) {
+      _addEvents(events, utf8.decode(record), companion, hidden);
+    }
+    return _encode(events, companion);
+  }
+
+  static void _addEvents(
+    List<Map<String, Object>> events,
+    String line,
+    bool companion,
+    Set<String> hidden,
+  ) {
+    final entry = jsonDecode(line);
+    if (entry is! Map<String, dynamic>) return;
+    final Iterable<Object?> rows = companion
+        ? [entry['job']]
+        : androidJournalItems(entry);
+    for (final row in rows) {
+      if (row is! Map<String, dynamic>) continue;
+      final id = _identifier(row['id']);
+      final phase = row[companion ? 'state' : 'phase'];
+      if (id == null || hidden.contains(id) || !_phases.contains(phase)) {
+        continue;
+      }
+      final item = companion ? _identifier(row['item']) : id;
+      final attempt = _identifier(row['attempt']) ?? (companion ? id : null);
+      final reason = companion ? row['error'] : row['errorCode'];
+      events.add({
+        'sequence': events.length + 1,
+        if (companion) 'job': id,
+        'item': ?item,
+        'attempt': ?attempt,
+        'phase': phase as String,
+        'route': companion || row['peerKey'] != null ? 'computer' : 'phone',
+        if (reason != null)
+          'reason': diagnosticReason(reason)
+        else if (!companion && row['error'] != null)
+          'reason': 'legacy_error',
+        if (row['receiptPending'] == true) 'receiptPending': true,
+        if (row['remoteReady'] == true) 'remoteReady': true,
+        if (row['resultCleared'] == true) 'resultCleared': true,
+      });
+    }
+  }
+
+  static DiagnosticReport _encode(
+    List<Map<String, Object>> events,
+    bool companion,
+  ) {
     return DiagnosticReport._(
       const JsonEncoder.withIndent('  ').convert({
         'schema': 1,

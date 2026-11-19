@@ -37,7 +37,7 @@ void main() {
           await storage.initialize();
           expect(await storage.useDefault(), isTrue);
           var server = storage.server!;
-          server.renameComputer('ПК для проверки хранилища');
+          await server.renameComputer('ПК для проверки хранилища');
           await server.start(InternetAddress.loopbackIPv4);
           final invite = CompanionInvitation.parse(server.invite());
           final peer = invite.peer.withPhoneName('Телефон для проверки');

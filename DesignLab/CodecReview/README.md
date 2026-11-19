@@ -38,7 +38,7 @@ Native log: `SoftAVCEnc: Fill memory records failed = 0x191`, `Failed to initial
 
 Собственные lavfi testsrc/sine fixtures: hvc1, hev1, DisplayMatrix90°, 1080p90 кадров, 10-бит SDR, HLG/BT.2020, subtitle track, неподтверждённый VUI, AAC/MP3. Это короткие синтетические ролики, не телефонный оригинал и не замена [прежних реальных длительных/6.74ГБ испытаний и памяти](../ResourcesReview/README.md).
 
-`app/tool/generate-codec-fixtures.ps1 -FfmpegBin <FFmpeg9/bin> -OutputDirectory <отдельная папка>` создаёт файлы и manifest/probe. Перед обновлением встроенного Dart corpus проверяйте raw HEVC VUI и DisplayMatrix: контейнерных тегов недостаточно. Компактные fixtures встроены в integration_test/support/hevc_video_fixture.dart; hev1/rotation/1080p включаются через SC_CODEC_REVIEW и собственную app-папку sccodecs.
+`app/tool/generate-codec-fixtures.ps1 -FfmpegBin <FFmpeg9/bin> -OutputDirectory <отдельная папка>` создаёт файлы и manifest/probe. Перед обновлением тестовых видео проверяйте raw HEVC VUI и DisplayMatrix. Компактные синтетические MP4 лежат в `app/integration_test/support/video/`; их размещает на эмуляторе `app/tool/stage-android-video.py`. Случаи hev1/rotation/1080p включаются через SC_CODEC_REVIEW и app-папку sccodecs.
 
 Исследованы [Minimo MIT](https://github.com/minimo-pro/minimo_video), [light_compressor_v2 MIT](https://pub.dev/packages/light_compressor_v2/license). MediaCodec/MediaMuxer сами по себе не гарантируют сохранения HDR/звука. Их код не копировался. Runtime зависимостей/FFmpeg плагинов не добавлено. FFmpeg/x264/x265 используются только как внешние инструменты тестовых данных; GPL-компоненты не включены в приложение. [FFmpeg licensing](https://ffmpeg.org/legal.html).
 

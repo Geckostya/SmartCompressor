@@ -4,7 +4,35 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:smart_compressor/companion_client.dart';
 import 'package:smart_compressor/local_jobs.dart';
+
+import '../integration_test/support/paused_file.dart';
+
+// Exercise request cancellation through real sockets without a TLS fixture.
+// Pairing and certificate pinning are covered by the native companion tests.
+class _LoopbackOverrides extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) =>
+      _LoopbackClient(super.createHttpClient(null));
+}
+
+class _LoopbackClient implements HttpClient {
+  _LoopbackClient(this.client);
+
+  final HttpClient client;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) =>
+      client.openUrl(method, url.replace(scheme: 'http'));
+
+  @override
+  void close({bool force = false}) => client.close(force: force);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      invocation.isSetter ? null : super.noSuchMethod(invocation);
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -20,6 +48,8 @@ void main() {
   late Map<String, Completer<void>> gates;
   late List<List<String>> trash;
   late List<MethodCall> calls;
+  CompanionPeer? peer;
+  String? missingSource;
   var failMetadataOnce = false;
   var opened = 0;
 
@@ -50,6 +80,8 @@ void main() {
     trash = [];
     opened = 0;
     calls = [];
+    peer = null;
+    missingSource = null;
     failMetadataOnce = false;
     messenger.setMockMethodCallHandler(events, (_) async => null);
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -60,7 +92,7 @@ void main() {
         case 'storageRoot':
           return root.path;
         case 'readPeer':
-          return null;
+          return peer == null ? null : jsonEncode(peer!.toJson());
         case 'beginForegroundWork':
         case 'extendForegroundWork':
           return true;
@@ -68,6 +100,9 @@ void main() {
         case 'checkDestination':
         case 'release':
         case 'closeSource':
+          return null;
+        case 'cancel':
+          gates[id]?.complete();
           return null;
         case 'pick':
           return [
@@ -116,6 +151,9 @@ void main() {
             'requiresWorkingCopy': false,
           };
         case 'prepareUse':
+          if (sources[id] == missingSource) {
+            throw PlatformException(code: 'source_missing');
+          }
           return {
             'mime': sources[id]!.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg',
             'bytes': 1000,
@@ -174,6 +212,105 @@ void main() {
     jobs = LocalJobs();
     await jobs.initialize();
   });
+
+  test(
+    'a lost source after confirmation offers selection and leaves FIFO running',
+    () async {
+      picked = ['missing', 'second'];
+      missingSource = 'content://fixture/missing';
+      await jobs.select();
+      final ids = jobs.items.map((item) => item.id).toList();
+      await launch(ids.toSet());
+      await waitFor(() => encoded.isNotEmpty);
+      gates[ids.last]!.complete();
+      await waitFor(() => !jobs.busy);
+
+      final failed = jobs.items.first;
+      expect(failed.phase, LocalPhase.failed);
+      expect(failed.needsSourceSelection, isTrue);
+      expect(jobs.items.last.phase, LocalPhase.saved);
+      picked = ['replacement'];
+      await jobs.reselectSource(failed);
+      expect(jobs.items.last.name, 'replacement.jpg');
+      expect(jobs.items.last.phase, LocalPhase.ready);
+      expect(encoded, [ids.last]);
+    },
+  );
+
+  test(
+    'cancelling a remote job interrupts an overlapping batch preflight',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final preparing = Completer<void>();
+      final preflighting = Completer<void>();
+      var capabilitiesRequests = 0;
+      server.listen((request) async {
+        final parts = request.uri.pathSegments;
+        if (parts.last == 'capabilities') {
+          if (++capabilitiesRequests == 3) {
+            preflighting.complete();
+            return; // Hold the append preflight until the client aborts it.
+          }
+          request.response.write(
+            jsonEncode({
+              'version': companionProtocolVersion,
+              'media': ['image/jpeg'],
+              'profiles': ['quality'],
+              'photoMetadata': ['strip'],
+              'maxBytes': 10000,
+              'available': 20000,
+            }),
+          );
+        } else if (parts.last == 'cancel') {
+          request.response.write(
+            jsonEncode({'id': parts[2], 'state': 'cancelled'}),
+          );
+        } else {
+          await request.drain<void>();
+          preparing.complete();
+          return; // This active request should be interrupted as well.
+        }
+        await request.response.close();
+      });
+      peer = CompanionPeer(
+        Uri.parse('https://127.0.0.1:${server.port}'),
+        'a' * 64,
+        'b' * 43,
+      );
+      await jobs.initialize();
+
+      Future<void> launchRemote() => jobs.start(
+        photoCompact: false,
+        videoCompact: false,
+        keepPhotoMetadata: false,
+        keepVideoMetadata: false,
+        waitForCompletion: false,
+        onComputer: true,
+      );
+
+      await HttpOverrides.runWithHttpOverrides(() async {
+        Future<void>? append;
+        try {
+          await jobs.select();
+          await launchRemote();
+          await preparing.future.timeout(const Duration(seconds: 4));
+          picked = ['second'];
+          await jobs.select();
+          append = launchRemote();
+          await preflighting.future.timeout(const Duration(seconds: 4));
+          await jobs.cancel();
+          await waitFor(() => jobs.items.first.phase == LocalPhase.cancelled);
+          await append.timeout(const Duration(seconds: 4));
+          expect(jobs.items.last.phase, LocalPhase.ready);
+          expect(jobs.error, isNull);
+          await waitFor(() => !jobs.busy);
+        } finally {
+          await server.close(force: true);
+          await append;
+        }
+      }, _LoopbackOverrides());
+    },
+  );
 
   for (final append in [false, true]) {
     test(
@@ -366,6 +503,87 @@ void main() {
       gates[encoded.last]!.complete();
       await resumed;
       expect(jobs.items.every((item) => item.phase == LocalPhase.saved), true);
+    },
+  );
+
+  test(
+    'queue cancellation includes a batch whose journal append is in flight',
+    () async {
+      final paused = Completer<void>();
+      final finishWrite = Completer<void>();
+      final path = '${root.path}/jobs.jsonl';
+      jobs.dispose();
+      await IOOverrides.runWithIOOverrides(
+        () async {
+          jobs = LocalJobs();
+          await jobs.initialize();
+          await jobs.select();
+          final head = jobs.items.single.id;
+          await launch({head});
+          await waitFor(() => gates.containsKey(head));
+          picked = ['second'];
+          await jobs.select();
+          final tail = jobs.items.last.id;
+          final append = launch({tail});
+          await paused.future;
+          final cancellation = jobs.cancel();
+          finishWrite.complete();
+          await append;
+          await cancellation;
+          await waitFor(() => !jobs.busy);
+
+          expect(jobs.items.map((item) => item.phase), [
+            LocalPhase.cancelled,
+            LocalPhase.cancelled,
+          ]);
+          await jobs.resume();
+          expect(encoded, [head]);
+        },
+        PausedFileOverride(
+          path,
+          beforeWrite: (bytes) async {
+            final row = jsonDecode(utf8.decode(bytes));
+            if (row['phase'] == 'queued' && row['name'] == 'second.jpg') {
+              paused.complete();
+              await finishWrite.future;
+            }
+          },
+        ),
+      );
+    },
+  );
+
+  test(
+    'cancel a queued retry with an old attempt without interrupting the head',
+    () async {
+      await jobs.select();
+      final retryId = jobs.items.single.id;
+      failMetadataOnce = true;
+      await jobs.start(
+        photoCompact: false,
+        videoCompact: false,
+        keepPhotoMetadata: true,
+      );
+      final failed = jobs.items.single;
+      expect(failed.phase, LocalPhase.failed);
+      expect(failed.attempt, isNotNull);
+
+      picked = ['second'];
+      await jobs.select();
+      final head = jobs.items.last.id;
+      await launch({head});
+      await waitFor(() => gates.containsKey(head));
+      await jobs.retry(failed, waitForCompletion: false);
+      await jobs.cancelItem(jobs.items.first);
+      final cancelled = jobs.items.first.phase;
+      expect(jobs.activeId, head);
+      gates[head]!.complete();
+      // Drain the old behavior too, so an assertion cannot leave a mock encoder running.
+      await waitFor(() => !jobs.busy || gates.containsKey(retryId));
+      gates[retryId]?.complete();
+      await waitFor(() => !jobs.busy);
+      expect(cancelled, LocalPhase.cancelled);
+      expect(encoded, [retryId, head]);
     },
   );
 

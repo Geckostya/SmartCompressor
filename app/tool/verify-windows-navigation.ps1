@@ -1,7 +1,7 @@
 param(
-    [ValidateSet('integration_test/workspace_navigation_test.dart', 'integration_test/acceptance_test.dart')]
+    [ValidateSet('integration_test/workspace_navigation_test.dart', 'integration_test/acceptance_test.dart', 'integration_test/comparison_layout_test.dart')]
     [string]$Target = 'integration_test/workspace_navigation_test.dart',
-    [ValidateSet('windows-navigation-process', 'windows-core-process')]
+    [ValidateSet('windows-navigation-process', 'windows-core-process', 'windows-comparison-process')]
     [string]$LogName = 'windows-navigation-process'
 )
 $ErrorActionPreference = 'Stop'
@@ -17,13 +17,17 @@ $start = [System.Diagnostics.ProcessStartInfo]::new()
 $start.FileName = $pythonw
 $start.UseShellExecute = $false
 $start.CreateNoWindow = $true
-foreach ($arg in @(
+$arguments = @(
     $launcher, '--cwd', $app, '--log-dir', $logDir,
     '--timeout-seconds', '1200', '--',
     (Join-Path $env:SystemRoot 'System32/cmd.exe'), '/d', '/c',
     $flutter, 'test', $Target,
     '-d', 'windows', '--reporter', 'expanded'
-)) { $start.ArgumentList.Add($arg) }
+)
+if ($Target -eq 'integration_test/comparison_layout_test.dart') {
+    $arguments += '--dart-define=SC_COMPARE_REVIEW=true'
+}
+foreach ($arg in $arguments) { $start.ArgumentList.Add($arg) }
 $process = [System.Diagnostics.Process]::Start($start)
 $process.WaitForExit()
 $resultPath = Join-Path $logDir 'result.json'

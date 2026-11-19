@@ -152,11 +152,14 @@ class _CompanionStoragePageState extends State<CompanionStoragePage> {
     );
     if (confirmed != true || !mounted) return;
     try {
-      server.clearWorkingFiles(ids);
-      setState(() => _message = 'Завершённые рабочие файлы очищены.');
+      await server.clearWorkingFiles(ids);
+      if (mounted) {
+        setState(() => _message = 'Завершённые рабочие файлы очищены.');
+      }
     } on StateError catch (e) {
-      setState(() => _message = e.message);
+      if (mounted) setState(() => _message = e.message);
     } on FileSystemException {
+      if (!mounted) return;
       setState(
         () =>
             _message = 'Очистка не завершилась. Проверьте доступ и повторите.',

@@ -226,8 +226,8 @@ class LocalItem {
     final code = data['errorCode'];
     return data['sourceSelectionRequired'] == true ||
         code == 'source_changed' ||
-        (data['failedAt'] == 'checking' &&
-            (code == 'access' || code == 'source_missing')) ||
+        code == 'source_missing' ||
+        (data['failedAt'] == 'checking' && code == 'access') ||
         (_failedSelection &&
             const {
               'invalid_media',
@@ -269,6 +269,7 @@ class LocalJobs extends ChangeNotifier {
             : 'background_stopped';
         _backgroundReason = code;
         _connection?.close();
+        _batchPreflightConnection?.close();
         error = _backgroundMessage(code);
         _notify();
       } else if (event['id'] == _active?.attempt) {
@@ -329,6 +330,7 @@ class LocalJobs extends ChangeNotifier {
   File? _journal;
   int _journalLength = 0;
   List<int> _lastRecord = const [];
+  Sha256 _journalHash = Sha256();
   Future<void> _journalTail = Future.value();
   LocalItem? _active;
   Future<List<LocalItem>>? _cancelIntent;
@@ -340,6 +342,7 @@ class LocalJobs extends ChangeNotifier {
   CompanionPeer? _peer;
   CompanionPeer? _pendingPeer;
   CompanionClient? _connection;
+  CompanionClient? _batchPreflightConnection;
 
   bool busy = false;
   bool _queueRunning = false;
@@ -970,13 +973,16 @@ class LocalJobs extends ChangeNotifier {
     await file.parent.create(recursive: true);
     final restored = <String, LocalItem>{};
     final hidden = <String>{};
-    final bytes = await file.exists() ? await file.readAsBytes() : <int>[];
-    final validLength = bytes.lastIndexOf(10) + 1;
-    final records = const LineSplitter().convert(
-      utf8.decode(bytes.sublist(0, validLength)),
-    );
-    for (final record in records) {
-      final data = (jsonDecode(record) as Map).cast<String, Object?>();
+    final readLength = await file.exists() ? await file.length() : 0;
+    final digest = Sha256();
+    var validLength = 0;
+    List<int> lastRecord = const [];
+    await for (final record in completeJournalRecords(file, readLength)) {
+      validLength += record.length;
+      digest.add(record);
+      lastRecord = record;
+      final data = (jsonDecode(utf8.decode(record)) as Map)
+          .cast<String, Object?>();
       if (data.containsKey('hiddenHistory')) {
         hidden.addAll(historyIds(data['hiddenHistory']));
         continue;
@@ -1012,10 +1018,10 @@ class LocalJobs extends ChangeNotifier {
         }
       }
     }
-    if (validLength != bytes.length) {
+    if (validLength != readLength) {
       final output = await file.open(mode: FileMode.append);
       try {
-        if (await output.length() != bytes.length) {
+        if (await output.length() != readLength) {
           throw StateError(_journalMismatch);
         }
         await output.truncate(validLength);
@@ -1025,9 +1031,8 @@ class LocalJobs extends ChangeNotifier {
       }
     }
     _journalLength = validLength;
-    _lastRecord = validLength > 1
-        ? bytes.sublist(bytes.lastIndexOf(10, validLength - 2) + 1, validLength)
-        : bytes.sublist(0, validLength);
+    _lastRecord = lastRecord;
+    _journalHash = digest;
     _items
       ..clear()
       ..addAll(restored);
@@ -1117,32 +1122,28 @@ class LocalJobs extends ChangeNotifier {
         result = (cleared: 0, failed: 0);
         return;
       }
-      final visible = await _journal!.open();
-      try {
-        if (!await _matchesJournal(visible, _journalLength, _lastRecord)) {
+      // Serialize the safety check with appends (including history visibility).
+      // The complete byte stream must match the journal we replayed and wrote.
+      final check = _journalTail.then((_) async {
+        _requireJournal();
+        final file = _journal!;
+        if (!await file.exists() || await file.length() != _journalLength) {
           _invalidateJournal();
         }
-        await visible.setPosition(0);
-        final bytes = await visible.read(_journalLength);
-        final latest = <String, Map<String, Object?>>{};
-        for (final line in const LineSplitter().convert(utf8.decode(bytes))) {
-          final entry = (jsonDecode(line) as Map).cast<String, Object?>();
-          if (entry.containsKey('hiddenHistory') ||
-              entry.containsKey('restoredHistory')) {
-            continue;
-          }
-          for (final row in androidJournalItems(entry)) {
-            latest[row['id']! as String] = row;
-          }
+        final digest = Sha256();
+        await for (final chunk in file.openRead(0, _journalLength)) {
+          digest.add(chunk);
         }
-        for (final item in eligible) {
-          if (jsonEncode(latest[item.id]) != jsonEncode(item.data)) {
-            _invalidateJournal();
-          }
+        if (digest.close() != _journalHash.snapshot() ||
+            await file.length() != _journalLength) {
+          _invalidateJournal();
         }
-      } finally {
-        await visible.close();
-      }
+      });
+      _journalTail = check.then<void>(
+        (_) {},
+        onError: (Object _, StackTrace _) {},
+      );
+      await check;
       var cleared = 0;
       var failed = 0;
       for (final item in eligible) {
@@ -1613,6 +1614,12 @@ class LocalJobs extends ChangeNotifier {
     ]);
   });
 
+  Future<void> selectResolvedCatalog(List<Map<String, Object?>> rows) =>
+      _selectionAction(() async {
+        _requireJournal();
+        await _addSelected(rows);
+      });
+
   Future<void> _addSelected(List<Object?> selected) async {
     if (_disposed) return;
     if (selected.any((row) => row is! Map || row['uri'] is! String)) {
@@ -1766,7 +1773,7 @@ class LocalJobs extends ChangeNotifier {
       if (onComputer && peer == null) {
         throw StateError('Сначала подключите компьютер');
       }
-      var ready = items
+      final ready = items
           .where((item) => item.phase == LocalPhase.ready)
           .toList();
       if (expectedReadyIds != null &&
@@ -1780,7 +1787,8 @@ class LocalJobs extends ChangeNotifier {
         );
       }
       _startingIds.addAll(ready.map((item) => item.id));
-      final rejected = <LocalItem>[];
+      final rejected = <String, LocalItem>{};
+      final peerKey = onComputer ? _key(peer!) : null;
       Map<String, Object?> settingsFor(LocalItem item) => {
         'queueConfigured': true,
         'compact': item.mime == 'image/jpeg' ? photoCompact : videoCompact,
@@ -1792,45 +1800,39 @@ class LocalJobs extends ChangeNotifier {
         'destination':
             (item.mime == 'image/jpeg' ? photoDestination : videoDestination)
                 .toJson(),
-        if (onComputer) 'peerKey': _key(peer!),
+        'peerKey': ?peerKey,
       };
-      LocalItem reject(LocalItem item, String message, String code) =>
-          item.transition(LocalPhase.failed, {
-            ...settingsFor(item),
-            'failedAt': 'preflight',
-            'error': message,
-            'errorCode': diagnosticReason(code),
-          });
+      void reject(LocalItem item, String message, String code) {
+        rejected[item.id] = item.transition(LocalPhase.failed, {
+          ...settingsFor(item),
+          'failedAt': 'preflight',
+          'error': message,
+          'errorCode': diagnosticReason(code),
+        });
+      }
+
       for (final item in ready.where(
         (item) => item.data['requiresWorkingCopy'] == true,
       )) {
-        rejected.add(
-          reject(
-            item,
-            'Для этого источника требуется рабочая копия. Подтвердите её отдельно в параметрах файла.',
-            'working_copy_required',
-          ),
+        reject(
+          item,
+          'Для этого источника требуется рабочая копия. Подтвердите её отдельно в параметрах файла.',
+          'working_copy_required',
         );
       }
-      ready = ready
-          .where((item) => item.data['requiresWorkingCopy'] != true)
-          .toList();
+      ready.removeWhere((item) => rejected.containsKey(item.id));
       if (onComputer) {
         for (final item in ready.where(
           (item) =>
               item.mime == 'image/jpeg' ? keepPhotoMetadata : keepVideoMetadata,
         )) {
-          rejected.add(
-            reject(
-              item,
-              'Профиль ПК пока не сохраняет дату съёмки и GPS. Выберите телефон или явно отключите сохранение метаданных для этого файла.',
-              'metadata_unsupported',
-            ),
+          reject(
+            item,
+            'Профиль ПК пока не сохраняет дату съёмки и GPS. Выберите телефон или явно отключите сохранение метаданных для этого файла.',
+            'metadata_unsupported',
           );
         }
-        ready = ready
-            .where((item) => !rejected.any((row) => row.id == item.id))
-            .toList();
+        ready.removeWhere((item) => rejected.containsKey(item.id));
       }
       for (final item in ready) {
         final target = item.mime == 'image/jpeg'
@@ -1860,133 +1862,100 @@ class LocalJobs extends ChangeNotifier {
             });
           } on PlatformException catch (failure) {
             if (_shouldStop) return;
-            rejected.add(
-              reject(
-                item,
-                failure.message ?? 'Не удалось проверить кодер для этого файла. Повторите проверку.',
-                failure.code,
-              ),
+            reject(
+              item,
+              failure.message ?? 'Не удалось проверить кодер для этого файла. Повторите проверку.',
+              failure.code,
             );
           }
           if (_shouldStop) return;
         }
       }
-      ready = ready
-          .where((item) => !rejected.any((row) => row.id == item.id))
-          .toList();
-      Future<void> enqueue() async {
-        if (onComputer && ready.isNotEmpty) {
-          final client = CompanionClient(peer!);
-          _connection = client;
-          try {
-            final capabilities = await client.capabilities();
-            _rememberRemoteProfile(peer, capabilities);
-            for (final item in ready) {
-              final source = item.sourceMedia;
-              if ((source?.text('container') ?? 'MP4') != 'MP4' ||
-                  source?.text('colorConversion') != null) {
-                rejected.add(
-                  reject(
-                    item,
-                    'Компьютерный маршрут принимает обычный SDR MP4. Обработайте этот файл на телефоне.',
-                    'unsupported_media',
-                  ),
-                );
-                continue;
-              }
-              try {
-                CompanionClient.checkInput(
-                  capabilities,
-                  mime: item.mime,
-                  profile:
-                      (item.mime == 'image/jpeg' ? photoCompact : videoCompact)
-                      ? 'compact'
-                      : 'quality',
-                  hasAudio: item.hasAudio,
-                  bytes: item.sourceBytes,
-                  videoCodec: item.sourceMedia?.text('videoCodec'),
-                  audioCodec: item.sourceMedia?.text('audioCodec'),
-                  videoTargetKbps: item.videoTarget(
-                    compact: videoCompact,
-                    onComputer: true,
-                  ),
-                );
-              } on CompanionError catch (failure) {
-                rejected.add(
-                  reject(item, _remoteMessage(failure), failure.code),
-                );
-              }
+      if (onComputer && ready.isNotEmpty) {
+        final client = CompanionClient(peer!);
+        _batchPreflightConnection = client;
+        try {
+          final capabilities = await client.capabilities();
+          if (_shouldStop) return;
+          _rememberRemoteProfile(peer, capabilities);
+          for (final item in ready) {
+            final source = item.sourceMedia;
+            if ((source?.text('container') ?? 'MP4') != 'MP4' ||
+                source?.text('colorConversion') != null) {
+              reject(
+                item,
+                'Компьютерный маршрут принимает обычный SDR MP4. Обработайте этот файл на телефоне.',
+                'unsupported_media',
+              );
+              continue;
             }
-          } on CompanionError catch (failure) {
-            throw StateError(_remoteMessage(failure));
-          } on IOException {
-            throw StateError(
-              'Компьютер недоступен. Проверьте сеть и включите приём.',
-            );
-          } on TimeoutException {
-            throw StateError(
-              'Компьютер не ответил. Проверьте сеть и включите приём.',
-            );
-          } finally {
-            client.close();
-            _connection = null;
+            try {
+              CompanionClient.checkInput(
+                capabilities,
+                mime: item.mime,
+                profile:
+                    (item.mime == 'image/jpeg' ? photoCompact : videoCompact)
+                    ? 'compact'
+                    : 'quality',
+                hasAudio: item.hasAudio,
+                bytes: item.sourceBytes,
+                videoCodec: item.sourceMedia?.text('videoCodec'),
+                audioCodec: item.sourceMedia?.text('audioCodec'),
+                videoTargetKbps: item.videoTarget(
+                  compact: videoCompact,
+                  onComputer: true,
+                ),
+              );
+            } on CompanionError catch (failure) {
+              reject(item, _remoteMessage(failure), failure.code);
+            }
           }
+        } on CompanionError catch (failure) {
+          throw StateError(_remoteMessage(failure));
+        } on IOException {
+          throw StateError(
+            'Компьютер недоступен. Проверьте сеть и включите приём.',
+          );
+        } on TimeoutException {
+          throw StateError(
+            'Компьютер не ответил. Проверьте сеть и включите приём.',
+          );
+        } finally {
+          client.close();
+          _batchPreflightConnection = null;
         }
-        if (_shouldStop) return;
-        ready = ready
-            .where((item) => !rejected.any((row) => row.id == item.id))
-            .toList();
-        final queued = [
-          for (final item in ready)
+      }
+      if (_shouldStop) return;
+      var order = items.fold<int>(
+        0,
+        (max, item) => (item.data['queueOrder'] as int? ?? 0) > max
+            ? item.data['queueOrder'] as int
+            : max,
+      );
+      final ordered = [
+        for (final item in ready)
+          if (!rejected.containsKey(item.id))
             item.transition(LocalPhase.queued, {
-              'queueConfigured': true,
+              ...settingsFor(item),
+              'queueOrder': ++order,
               'retryPending': false,
-              'compact': item.mime == 'image/jpeg'
-                  ? photoCompact
-                  : videoCompact,
-              'keepPhotoMetadata':
-                  item.mime == 'image/jpeg' && keepPhotoMetadata,
-              'keepVideoMetadata':
-                  item.mime == 'video/mp4' && keepVideoMetadata,
-              'colorConversion': ?colorConversions[item.id],
-              'copyBeforeCompression': copyBeforeCompression,
-              'preparationPlanned': item.data['sourceMode'] == 'pending',
               if (onComputer && item.mime == 'video/mp4')
                 'videoTargetKbps': item.videoTarget(
                   compact: videoCompact,
                   onComputer: true,
                 ),
-              'destination':
-                  (item.mime == 'image/jpeg'
-                          ? photoDestination
-                          : videoDestination)
-                      .toJson(),
-              if (onComputer) 'peerKey': _key(peer!),
             }),
-        ];
-        var order = items.fold<int>(
-          0,
-          (max, item) => (item.data['queueOrder'] as int? ?? 0) > max
-              ? item.data['queueOrder'] as int
-              : max,
-        );
-        final ordered = [
-          for (final job in queued)
-            LocalItem({...job.data, 'queueOrder': ++order}),
-        ];
-        await _recordAll([...rejected, ...ordered]);
-        if (ordered.isEmpty) return;
-        if (!_queueRunning && _queueIds.isEmpty && _queuePump == null) {
-          _sessionIds.clear();
-        }
-        _sessionIds.addAll(ordered.map((job) => job.id));
-        _queueIds.addAll(ordered.map((job) => job.id));
-        appended = true;
+      ];
+      await _recordAll([...rejected.values, ...ordered]);
+      if (ordered.isEmpty) return;
+      if (!_queueRunning && _queueIds.isEmpty && _queuePump == null) {
+        _sessionIds.clear();
       }
-
-      await enqueue();
+      _sessionIds.addAll(ordered.map((job) => job.id));
+      _queueIds.addAll(ordered.map((job) => job.id));
+      appended = true;
     } on Object catch (failure) {
-      error = _failureText(failure);
+      if (!_shouldStop) error = _failureText(failure);
     } finally {
       _startingBatch = false;
       _startingIds.clear();
@@ -2307,19 +2276,24 @@ class LocalJobs extends ChangeNotifier {
 
   Future<void> cancelItem(LocalItem item) async {
     final current = _items[item.id];
-    if (current?.phase == LocalPhase.queued &&
-        current!.attempt == null &&
+    if (current != null &&
+        current.phase == LocalPhase.queued &&
+        current.attempt == item.attempt &&
         !itemBusy(current)) {
       final index = _queueIds.indexOf(item.id);
-      _queueIds.remove(item.id);
       await _fileAction([item], () async {
+        _queueIds.remove(item.id);
+        final cancelled = _cancelQueuedItem(current);
         try {
-          await _record(current.transition(LocalPhase.cancelled));
+          await _record(cancelled);
         } catch (_) {
           if (index >= 0) {
             _queueIds.insert(index.clamp(0, _queueIds.length), item.id);
           }
           rethrow;
+        }
+        if (cancelled.phase == LocalPhase.cancelPending) {
+          await _finishRemoteCancellation(cancelled);
         }
       });
       return;
@@ -2351,28 +2325,33 @@ class LocalJobs extends ChangeNotifier {
     });
   }
 
+  LocalItem _cancelQueuedItem(LocalItem item) => item.transition(
+    item.remote && item.attempt != null
+        ? LocalPhase.cancelPending
+        : LocalPhase.cancelled,
+  );
+
   Future<void> cancel() async {
-    final active = _active;
+    final active = _active ?? _items[_dispatchingId];
     if (active == null || _shouldStop) return;
     _stopRequested = true;
     final publishing = active.phase == LocalPhase.publishing;
     final hasRemoteAttempt =
         active.canCancelItem && active.remote && active.attempt != null;
-    final queued = items
-        .where(
-          (item) =>
-              item.id != active.id &&
-              item.attempt == null &&
+    final intent = _writeJournal(() async {
+      final current = _items[active.id] ?? active;
+      final changes = [
+        if (active.canCancelItem && current.canCancelItem)
+          current.transition(LocalPhase.cancelPending),
+        for (final item in _items.values)
+          if (item.id != active.id &&
               (item.phase == LocalPhase.queued ||
-                  item.phase == LocalPhase.checking),
-        )
-        .map((item) => item.transition(LocalPhase.cancelled))
-        .toList();
-    final changes = [
-      if (active.canCancelItem) active.transition(LocalPhase.cancelPending),
-      ...queued,
-    ];
-    final intent = _recordAll(changes, release: false).then((_) => changes);
+                  item.phase == LocalPhase.checking && item.attempt == null))
+            _cancelQueuedItem(item),
+      ];
+      if (changes.isNotEmpty) await _appendRecords(changes);
+      return changes;
+    });
     final connection = _connection;
     _cancelIntent = intent;
     _notify();
@@ -2399,6 +2378,7 @@ class LocalJobs extends ChangeNotifier {
       _notify();
     } finally {
       if (hasRemoteAttempt) connection?.close();
+      _batchPreflightConnection?.close();
     }
   }
 
@@ -2514,7 +2494,7 @@ class LocalJobs extends ChangeNotifier {
   void _ensureQueuePump() {
     if (_queuePump != null ||
         _queueIds.isEmpty ||
-        _disposed ||
+        _shouldStop ||
         _queuePaused ||
         busy ||
         _startingBatch ||
@@ -2569,6 +2549,7 @@ class LocalJobs extends ChangeNotifier {
             error = 'Фоновая работа недоступна. Оставьте очередь открытой.';
           }
         }
+        if (_shouldStop) return;
         if (item.data['retryPending'] == true) {
           await _work(item, () => _retryFailed(item));
         } else if (item.remote) {
@@ -3131,24 +3112,29 @@ class LocalJobs extends ChangeNotifier {
   }
 
   Future<void> _cancelRemote(LocalItem job, {bool rejected = false}) async {
-    final cancelled = rejected || job.data['rejected'] == true
-        ? LocalPhase.skipped
-        : LocalPhase.cancelled;
-    final attempt = job.attempt;
-    if (attempt == null) {
-      await _record(job.transition(cancelled));
+    final reject = rejected || job.data['rejected'] == true;
+    if (job.attempt == null) {
+      await _record(
+        job.transition(reject ? LocalPhase.skipped : LocalPhase.cancelled),
+      );
       return;
     }
     final pending = job.transition(LocalPhase.cancelPending, {
-      'rejected': rejected || job.data['rejected'] == true,
+      'rejected': reject,
     });
     _active = pending;
     if (job.phase != LocalPhase.cancelPending) await _record(pending);
+    await _finishRemoteCancellation(pending);
+  }
+
+  // A queued retry has no active transfer. Confirm its old attempt without
+  // borrowing the active job's connection or progress state.
+  Future<void> _finishRemoteCancellation(LocalItem pending) async {
     await _release(pending);
     CompanionClient? client;
     try {
       client = _clientFor(pending);
-      await _confirmRemoteCancellation(client, attempt);
+      await _confirmRemoteCancellation(client, pending.attempt!);
     } on Object catch (failure) {
       await _record(
         pending.transition(LocalPhase.cancelPending, {
@@ -3160,7 +3146,13 @@ class LocalJobs extends ChangeNotifier {
     } finally {
       client?.close();
     }
-    await _record(pending.transition(cancelled));
+    await _record(
+      pending.transition(
+        pending.data['rejected'] == true
+            ? LocalPhase.skipped
+            : LocalPhase.cancelled,
+      ),
+    );
   }
 
   Future<void> _confirmRemoteCancellation(
@@ -3452,9 +3444,16 @@ class LocalJobs extends ChangeNotifier {
             final current = _items[item.id] ?? item;
             if (item.phase == LocalPhase.cancelled) {
               await _release(current);
-            } else if (!current.remote &&
-                current.phase == LocalPhase.cancelPending) {
-              await _record(current.transition(LocalPhase.cancelled));
+            } else if (current.phase == LocalPhase.cancelPending) {
+              if (current.remote) {
+                // The active transfer normally confirms its own cancellation.
+                // A stopped dispatch or a queued retry may still need it here.
+                if (current.data['errorCode'] == null) {
+                  await _finishRemoteCancellation(current);
+                }
+              } else {
+                await _record(current.transition(LocalPhase.cancelled));
+              }
             }
           }
         } on Object {
@@ -3560,17 +3559,21 @@ class LocalJobs extends ChangeNotifier {
     bool release = true,
   }) async {
     if (changes.isEmpty) return;
-    final write = _journalTail.then((_) => _appendRecords(changes));
-    _journalTail = write.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace _) {},
-    );
-    await write;
+    await _writeJournal(() => _appendRecords(changes));
     if (release) {
       for (final item in changes.where((item) => item.canRelease)) {
         await _release(item);
       }
     }
+  }
+
+  Future<T> _writeJournal<T>(Future<T> Function() action) {
+    final write = _journalTail.then((_) => action());
+    _journalTail = write.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return write;
   }
 
   Future<void> _appendRecords(List<LocalItem> changes) async {
@@ -3641,6 +3644,7 @@ class LocalJobs extends ChangeNotifier {
       }
       _journalLength = nextOffset;
       _lastRecord = entry;
+      _journalHash.add(entry);
     } finally {
       await output.close();
     }
@@ -3690,6 +3694,7 @@ class LocalJobs extends ChangeNotifier {
     _liveTicker?.cancel();
     thumbnails.dispose();
     _connection?.close();
+    _batchPreflightConnection?.close();
     unawaited(_progressSubscription.cancel());
     super.dispose();
   }

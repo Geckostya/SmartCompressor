@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -58,6 +59,65 @@ class _Failure implements Exception {
   final int status;
 }
 
+final class _JournalReplay {
+  final jobs = <String, Json>{};
+  final hidden = <String>{};
+  final usedPeers = <String>{};
+  String? peer;
+  String? phoneName;
+  String computerName = 'Компьютер';
+  bool acceptingNew = true;
+  int length = 0;
+  List<int> lastRecord = const [];
+
+  static Future<_JournalReplay> read(
+    String path,
+    int length,
+  ) => Isolate.run(() async {
+    final state = _JournalReplay();
+    await for (final record in completeJournalRecords(File(path), length)) {
+      state.length += record.length;
+      state.lastRecord = record;
+      final entry = jsonDecode(utf8.decode(record)) as Json;
+      if (entry.containsKey('peer')) {
+        final peer = entry['peer'] as String?;
+        // A historical repeated token cannot restore revoked access.
+        state.peer = peer != null && state.usedPeers.add(peer) ? peer : null;
+        state.phoneName = state.peer == null
+            ? null
+            : readDeviceName(entry['phoneName'], 'Телефон');
+      } else if (entry.containsKey('computerName')) {
+        state.computerName = readDeviceName(entry['computerName'], 'Компьютер');
+      } else if (entry.containsKey('acceptingNew')) {
+        state.acceptingNew = entry['acceptingNew'] as bool;
+      } else if (entry.containsKey('hiddenHistory')) {
+        state.hidden.addAll(historyIds(entry['hiddenHistory']));
+      } else {
+        final job = entry['job'] as Json;
+        final id = job['id'] as String;
+        if (!_id.hasMatch(id)) {
+          throw const FormatException('Invalid stored job ID');
+        }
+        state.jobs[id] = job;
+      }
+    }
+    return state;
+  });
+}
+
+Future<DiagnosticReport> _readCompanionDiagnostics(
+  String path,
+  int length,
+  Set<String> hidden,
+) => Isolate.run(
+  () => DiagnosticReport.fromJournalFile(
+    File(path),
+    length,
+    companion: true,
+    hidden: hidden,
+  ),
+);
+
 /// Windows receiver. Only the paired peer can see, upload or acknowledge jobs.
 /// The separate codec process sees generated paths inside this instance's store.
 final class CompanionServer {
@@ -81,7 +141,7 @@ final class CompanionServer {
   }
 
   Future<int> availableBytes() async {
-    _openStore();
+    await loadStorage();
     final result = await _runWorker(['space', root.path]);
     return result['available'] as int;
   }
@@ -181,7 +241,7 @@ final class CompanionServer {
 
   final void Function()? onChange;
   final _jobs = <String, Json>{};
-  final _verificationBytes = <String, int>{};
+  final _verificationBytes = <String, Map<Object, int>>{};
   Map<String, int>? _lastEncoderMemory;
 
   /// Local read-only diagnostic. Never sent to a peer or written to the journal.
@@ -232,9 +292,9 @@ final class CompanionServer {
     return pin == null || _peer == null ? null : pairingIdentity(pin, _peer!);
   }
 
-  void renameComputer(String name) {
+  Future<void> renameComputer(String name) async {
     final validated = readDeviceName(name, 'Компьютер');
-    _openStore();
+    await loadStorage();
     _append({'computerName': validated});
     _computerName = validated;
     _invitationHash = null;
@@ -250,6 +310,7 @@ final class CompanionServer {
   String? _active;
   Future<void>? _draining;
   Future<void>? _closing;
+  Future<void>? _opening;
   bool _closed = false;
   bool _acceptingNew = true;
 
@@ -314,7 +375,7 @@ final class CompanionServer {
     if (!ip.isLoopback && !isCompanionLanAddress(ip)) {
       throw const _Failure('local_address_required');
     }
-    _openStore();
+    await loadStorage();
     final identity = Directory('${root.path}/identity');
     if (!identity.existsSync()) {
       final temporary = await root.createTemp('identity-');
@@ -381,6 +442,11 @@ final class CompanionServer {
   Future<void> _close() async {
     _closed = true;
     try {
+      try {
+        await _opening;
+      } on Object {
+        // Opening closes any unadopted handles itself.
+      }
       await stop();
     } finally {
       _encoder?.kill();
@@ -429,7 +495,16 @@ final class CompanionServer {
     onChange?.call();
   }
 
-  void loadStorage() => _openStore();
+  Future<void> loadStorage() async {
+    if (_closed) throw StateError('Receiver state');
+    if (storageLoaded) return;
+    final opening = _opening ??= _openStore();
+    try {
+      await opening;
+    } finally {
+      if (identical(_opening, opening)) _opening = null;
+    }
+  }
 
   static bool canCancelJob(Json job) =>
       const {
@@ -442,7 +517,7 @@ final class CompanionServer {
       (job['state'] == 'ready' && job['returning'] == true);
 
   Future<Json> cancelJob(String id) async {
-    _openStore();
+    await loadStorage();
     final job = _jobs[id];
     if (job == null) throw StateError('Задание недоступно.');
     if (job['state'] != 'cancelled' &&
@@ -465,17 +540,17 @@ final class CompanionServer {
     onChange?.call();
   }
 
-  DiagnosticReport diagnosticReport() {
+  Future<DiagnosticReport> diagnosticReport() async {
     if (!storageLoaded) throw StateError('Хранилище не открыто');
-    return DiagnosticReport.fromJournal(
-      _journal.existsSync() ? _journal.readAsLinesSync() : const [],
-      companion: true,
-      hidden: _hiddenHistory,
+    return _readCompanionDiagnostics(
+      _journal.path,
+      _journalLength,
+      Set.of(_hiddenHistory),
     );
   }
 
-  void acceptNew(bool enabled) {
-    _openStore();
+  Future<void> acceptNew(bool enabled) async {
+    await loadStorage();
     if (_acceptingNew == enabled) return;
     _append({'acceptingNew': enabled});
     _acceptingNew = enabled;
@@ -506,8 +581,8 @@ final class CompanionServer {
         job['id'] as String,
   };
 
-  void clearWorkingFiles(Set<String> confirmed) {
-    _openStore();
+  Future<void> clearWorkingFiles(Set<String> confirmed) async {
+    await loadStorage();
     if (hasActiveWork) {
       throw StateError('Дождитесь окончания текущих передач и обработки.');
     }
@@ -554,13 +629,11 @@ final class CompanionServer {
     return eligible.length;
   }
 
-  void _openStore() {
-    if (_closed) throw StateError('Receiver state');
-    if (_lock != null) return;
+  Future<void> _openStore() async {
     if (expectedStoreId != null) {
       final marker = File('${root.path}/store.json');
-      final identity = marker.existsSync() && marker.lengthSync() <= 1024
-          ? jsonDecode(marker.readAsStringSync())
+      final identity = await marker.exists() && await marker.length() <= 1024
+          ? jsonDecode(await marker.readAsString())
           : null;
       if (!root.existsSync() ||
           identity is! Json ||
@@ -573,11 +646,11 @@ final class CompanionServer {
         );
       }
     }
-    root.createSync(recursive: true);
-    final lock = File('${root.path}/lock').openSync(mode: FileMode.append);
+    await root.create(recursive: true);
+    final lock = await File('${root.path}/lock').open(mode: FileMode.append);
     RandomAccessFile? journal;
     try {
-      lock.lockSync(FileLock.exclusive);
+      await lock.lock(FileLock.exclusive);
       if ((!_journal.existsSync() || _journal.lengthSync() == 0) &&
           root
               .listSync(followLinks: false)
@@ -595,54 +668,34 @@ final class CompanionServer {
           _journal.path,
         );
       }
-      final file = journal = _journal.openSync(mode: FileMode.append);
-      final target = _journal.resolveSymbolicLinksSync();
-      file.setPositionSync(0);
-      final bytes = file.readSync(file.lengthSync());
-      final end = bytes.lastIndexOf(10) + 1;
-      for (final line in const LineSplitter().convert(
-        utf8.decode(bytes.sublist(0, end)),
-      )) {
-        final entry = jsonDecode(line) as Json;
-        if (entry.containsKey('peer')) {
-          final peer = entry['peer'] as String?;
-          // A historical repeated token cannot restore revoked access.
-          _peer = peer != null && _usedPeerHashes.add(peer) ? peer : null;
-          _phoneName = _peer == null
-              ? null
-              : readDeviceName(entry['phoneName'], 'Телефон');
-        } else if (entry.containsKey('computerName')) {
-          _computerName = readDeviceName(entry['computerName'], 'Компьютер');
-        } else if (entry.containsKey('acceptingNew')) {
-          _acceptingNew = entry['acceptingNew'] as bool;
-        } else if (entry.containsKey('hiddenHistory')) {
-          _hiddenHistory.addAll(historyIds(entry['hiddenHistory']));
-        } else {
-          final job = entry['job'] as Json;
-          final key = job['id'] as String;
-          if (!_id.hasMatch(key)) {
-            throw const FormatException('Invalid stored job ID');
-          }
-          _jobs[key] = job;
-        }
+      final file = journal = await _journal.open(mode: FileMode.append);
+      final target = await _journal.resolveSymbolicLinks();
+      final length = await file.length();
+      final replay = await _JournalReplay.read(target, length);
+      if (_closed) throw StateError('Receiver state');
+      if (await file.length() != length ||
+          await _journal.resolveSymbolicLinks() != target ||
+          (replay.length == length &&
+              !_matchesJournal(file, length, replay.lastRecord))) {
+        throw FileSystemException('Companion journal changed', target);
       }
-      if (end != bytes.length) {
-        file.truncateSync(end);
-        file.flushSync();
+      if (replay.length != length) {
+        await file.truncate(replay.length);
+        await file.flush();
       }
       final temporaryMedia = RegExp(
         r'^(input|result|[A-Za-z0-9_-]{43})\.(jpg|mp4)$',
       );
-      for (final job in _jobs.values.where(
+      for (final job in replay.jobs.values.where(
         (job) => job['state'] == 'cancelled',
       )) {
         final folder = _folder(job);
-        if (FileSystemEntity.typeSync(folder.path, followLinks: false) !=
+        if (await FileSystemEntity.type(folder.path, followLinks: false) !=
             FileSystemEntityType.directory) {
           continue;
         }
-        for (final entry
-            in folder.listSync(followLinks: false).whereType<File>()) {
+        await for (final entry in folder.list(followLinks: false)) {
+          if (entry is! File) continue;
           final name = entry.uri.pathSegments.last;
           if (name == 'upload.part' ||
               name == 'result.prepared' ||
@@ -651,16 +704,16 @@ final class CompanionServer {
           }
         }
       }
-      for (final job in _jobs.values.where(
+      for (final job in replay.jobs.values.where(
         (job) => job['resultCleared'] == true,
       )) {
         try {
-          _managedResult(job)?.deleteSync();
+          await _managedResult(job)?.delete();
         } on FileSystemException {
           // The confirmed removal can be retried once the storage is available.
         }
       }
-      for (final job in _jobs.values.where(
+      for (final job in replay.jobs.values.where(
         (job) =>
             job['workingFilesCleared'] == true &&
             const {'delivered', 'cancelled', 'failed'}.contains(job['state']),
@@ -671,7 +724,8 @@ final class CompanionServer {
           /* retry after access is restored */
         }
       }
-      for (final job in _jobs.values) {
+      final retainedInputs = <String, int>{};
+      for (final job in replay.jobs.values) {
         if (const {
           'ready',
           'delivered',
@@ -681,32 +735,31 @@ final class CompanionServer {
           final id = job['id'] as String;
           try {
             final input = _managedFile(job, _input(job));
-            if (input != null) _retainedInputs[id] = input.lengthSync();
+            if (input != null) retainedInputs[id] = await input.length();
           } on FileSystemException {
-            _retainedInputs[id] = job['bytes'] as int;
+            retainedInputs[id] = job['bytes'] as int;
           }
         }
       }
+      if (_closed) throw StateError('Receiver state');
+      _jobs.addAll(replay.jobs);
+      _hiddenHistory.addAll(replay.hidden);
+      _usedPeerHashes.addAll(replay.usedPeers);
+      _retainedInputs.addAll(retainedInputs);
+      _peer = replay.peer;
+      _phoneName = replay.phoneName;
+      _computerName = replay.computerName;
+      _acceptingNew = replay.acceptingNew;
       _journalHandle = file;
       _journalTarget = target;
-      _journalLength = end;
-      _lastJournalRecord = end > 1
-          ? bytes.sublist(bytes.lastIndexOf(10, end - 2) + 1, end)
-          : const [];
+      _journalLength = replay.length;
+      _lastJournalRecord = replay.lastRecord;
       _lock = lock;
     } catch (error) {
-      _jobs.clear();
-      _hiddenHistory.clear();
-      _usedPeerHashes.clear();
-      _retainedInputs.clear();
-      _peer = null;
-      _phoneName = null;
-      _computerName = 'Компьютер';
-      _acceptingNew = true;
       try {
-        journal?.closeSync();
+        await journal?.close();
       } finally {
-        lock.closeSync();
+        await lock.close();
       }
       if (error is TypeError) {
         throw const FormatException('Invalid companion journal');
@@ -1047,7 +1100,8 @@ final class CompanionServer {
             _performanceClock.elapsedMilliseconds -
             (performance['last'] as int),
       }..remove('last'),
-    'verificationBytes': ?_verificationBytes[job['id']],
+    if (_verificationBytes[job['id']] case final transfers?)
+      'verificationBytes': transfers.values.reduce(max),
     if (job['state'] == 'queued' || job['state'] == 'encoding')
       if (_unwrittenStorageWait[job['id']] case final code?) ...{
         'state': 'storage_wait',
@@ -1753,6 +1807,8 @@ final class CompanionServer {
       throw const _Failure('result_missing', 410);
     }
     final file = await result.open();
+    final transfer = Object();
+    Map<Object, int>? verification;
     try {
       final length = await file.length();
       if (length != job['resultBytes']) {
@@ -1760,10 +1816,13 @@ final class CompanionServer {
       }
       if (verify) {
         final hash = Sha256();
-        _verificationBytes[id] = 0;
+        verification = _verificationBytes.putIfAbsent(id, () => {});
+        verification[transfer] = 0;
+        var checked = 0;
         await for (final chunk in _readResult(id, file, length)) {
           hash.add(chunk);
-          _verificationBytes[id] = _verificationBytes[id]! + chunk.length;
+          checked += chunk.length;
+          verification[transfer] = checked;
         }
         if (_jobs[id]!['state'] == 'cancelled') return;
         if (!_equal(hash.close(), job['resultSha256'] as String)) {
@@ -1773,7 +1832,8 @@ final class CompanionServer {
       }
       yield* _readResult(id, file, length);
     } finally {
-      _verificationBytes.remove(id);
+      verification?.remove(transfer);
+      if (verification?.isEmpty == true) _verificationBytes.remove(id);
       await file.close();
     }
   }

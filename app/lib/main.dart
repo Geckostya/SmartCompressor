@@ -106,11 +106,8 @@ class _LocalWorkspaceState extends State<LocalWorkspace>
     if (!mounted || selection == null || !jobs.canSelect) return;
     if (selection.systemPicker) {
       await jobs.select();
-    } else if (selection.entries.isNotEmpty) {
-      await jobs.selectCatalog(
-        selection.entries.map((entry) => entry.uri).toList(),
-        names: {for (final entry in selection.entries) entry.uri: entry.name},
-      );
+    } else if (selection.resolved.isNotEmpty) {
+      await jobs.selectResolvedCatalog(selection.resolved);
     }
     if (mounted && _section == 1) setState(() => _section = 0);
   }

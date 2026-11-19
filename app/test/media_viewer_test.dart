@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -16,6 +17,7 @@ void main() {
   var framesDiffer = false;
   var aspectWide = false;
   var panoramic = false;
+  Completer<void>? stateReply;
   final positions = <String, int>{};
   setUp(() {
     calls.clear();
@@ -25,6 +27,7 @@ void main() {
     framesDiffer = false;
     aspectWide = false;
     panoramic = false;
+    stateReply = null;
     positions.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
@@ -50,6 +53,7 @@ void main() {
             case 'photo':
               return base64Decode(jpegQuadrantsBase64);
             case 'state':
+              await stateReply?.future;
               return {
                 'durationMs': ready ? 4000 : 0,
                 'positionMs': positions[args['session']] ?? 500,
@@ -135,6 +139,21 @@ void main() {
     }
     await tester.pumpAndSettle();
   }
+
+  testWidgets('closing video before its first state reply stops polling', (
+    tester,
+  ) async {
+    final reply = stateReply = Completer<void>();
+    await tester.pumpWidget(page(video: true));
+    await tester.pump();
+    expect(calls.where((call) => call.method == 'state'), hasLength(1));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    reply.complete();
+    await tester.pump();
+    expect(calls.where((call) => call.method == 'close'), hasLength(2));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'narrow photo switching retains linked zoom and releases both sessions',

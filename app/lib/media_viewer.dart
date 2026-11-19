@@ -149,6 +149,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
     }
     if (video) {
       await _poll();
+      if (!mounted) return;
       timer = Timer.periodic(
         const Duration(milliseconds: 200),
         (_) => unawaited(_poll()),
@@ -385,6 +386,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
         try {
           final state =
               await _call(view, 'state', {'session': view.session}) ?? {};
+          if (!mounted) return;
           view.position = state['positionMs'] as int? ?? 0;
           view.duration = state['durationMs'] as int? ?? 0;
           view.pts = state['ptsUs'] as int?;
@@ -399,6 +401,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                 w * ((state['pixelAspect'] as num?)?.toDouble() ?? 1) / h;
           }
         } on Object {
+          if (!mounted) return;
           view.error = 'Доступ к видео потерян';
         }
       }
@@ -419,7 +422,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
           await _control(play: false);
         }
       }
-      setState(() {});
+      if (mounted) setState(() {});
     } on Object {
       if (mounted) setState(() => playing = false);
     } finally {

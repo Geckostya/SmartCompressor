@@ -93,6 +93,10 @@ jobs:
         if: matrix.target == 'windows'
         shell: pwsh
         run: ./app/tool/verify-windows-navigation.ps1 -Target integration_test/acceptance_test.dart -LogName windows-core-process
+      - name: Native Windows comparison
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: ./app/tool/verify-windows-navigation.ps1 -Target integration_test/comparison_layout_test.dart -LogName windows-comparison-process
       - name: Upload native navigation evidence
         if: always() && matrix.target == 'windows'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -102,6 +106,8 @@ jobs:
             app/build/verification/windows-navigation-process/
             app/build/verification/windows-core-process/
             app/build/verification/windows-navigation/
+            app/build/verification/windows-comparison-process/
+            app/build/verification/comparison-layout-windows/
           if-no-files-found: warn
           retention-days: 14
 
@@ -164,6 +170,14 @@ jobs:
             echo 'Need at least 12 GiB free before downloading the image and creating the test emulator'
             exit 1
           fi
+      - name: Generate synthetic Android compatibility inputs
+        shell: bash
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          python3 app/tool/generate-video-compatibility.py --out "$RUNNER_TEMP/sc-compat"
       - name: Native Android navigation smoke
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -181,7 +195,9 @@ jobs:
             set -e
             bash app/tool/verify-android-navigation.sh
             bash app/tool/verify-android-catalog.sh
+            python3 app/tool/stage-android-video.py --serial emulator-5554 --compat "$RUNNER_TEMP/sc-compat"
             bash app/tool/verify-android-core.sh
+            bash app/tool/verify-android-video.sh
       - name: Upload Android navigation evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -191,5 +207,6 @@ jobs:
             app/build/verification/android-navigation/
             app/build/verification/android-core/
             app/build/verification/android-catalog/
+            app/build/verification/android-video/
           if-no-files-found: warn
           retention-days: 14

@@ -164,4 +164,45 @@ void main() {
       expect(jobs.error, contains('Журнал заданий'));
     },
   );
+
+  test(
+    'streams a large UTF-8 batch, drops a torn tail and tracks new appends',
+    () async {
+      final journal = File('${root.path}/jobs.jsonl');
+      final id = ids['saved']!;
+      final name = 'Фото ${'я' * 40000}.jpg';
+      final row = {
+        'id': id,
+        'phase': 'saved',
+        'name': name,
+        'uri': 'content://fixture/saved',
+      };
+      final committed = utf8.encode(
+        '${jsonEncode({
+          'items': [row],
+        })}\r\n',
+      );
+      await journal.writeAsBytes([...committed, 0xe2, 0x82], flush: true);
+
+      final jobs = LocalJobs();
+      addTearDown(jobs.dispose);
+      await jobs.initialize();
+      expect(jobs.items.single.name, name);
+      expect(await journal.readAsBytes(), committed);
+      expect(await jobs.setHistoryHidden({id}, true), isTrue);
+      expect(jobs.visibleItems, isEmpty);
+      expect(await jobs.cleanCompletedTemporaryFiles(), (
+        cleared: 1,
+        failed: 0,
+      ));
+
+      final bytes = await journal.readAsBytes();
+      final edited = utf8.decode(bytes).replaceFirst('Фото', 'Копя');
+      expect(utf8.encode(edited).length, bytes.length);
+      await journal.writeAsString(edited, flush: true);
+      released.clear();
+      expect(await jobs.cleanCompletedTemporaryFiles(), isNull);
+      expect(released, isEmpty);
+    },
+  );
 }

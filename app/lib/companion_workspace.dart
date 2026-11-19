@@ -236,13 +236,15 @@ class _CompanionEntryState extends State<CompanionEntry> {
     await _storage.reopen();
   }
 
-  void _toggleNewJobs() {
+  Future<void> _toggleNewJobs() async {
     final server = _server!;
     _message = null;
     try {
-      server.acceptNew(!server.acceptingNew);
+      await server.acceptNew(!server.acceptingNew);
     } on FileSystemException {
-      setState(() => _message = 'Не удалось сохранить режим приёма заданий.');
+      if (mounted) {
+        setState(() => _message = 'Не удалось сохранить режим приёма заданий.');
+      }
     }
   }
 
@@ -259,7 +261,8 @@ class _CompanionEntryState extends State<CompanionEntry> {
         case HistoryAction.clear:
           server.clearHistory(ids);
         case HistoryAction.report:
-          await showDiagnosticReport(context, server.diagnosticReport());
+          final report = await server.diagnosticReport();
+          if (mounted) await showDiagnosticReport(context, report);
         case HistoryAction
             .restore: // Local Android archive is not offered here.
         case null:
@@ -379,16 +382,19 @@ class _CompanionEntryState extends State<CompanionEntry> {
     );
     if (name == null || !mounted || _busy) return;
     try {
-      server.renameComputer(name);
+      await server.renameComputer(name);
+      if (!mounted) return;
       setState(
         () => _message =
             'Имя сохранено. Для подключения скопируйте новое приглашение.',
       );
     } on FileSystemException {
+      if (!mounted) return;
       setState(
         () => _message = 'Имя не сохранено. Проверьте доступ к хранилищу.',
       );
     } on StateError {
+      if (!mounted) return;
       setState(
         () => _message = 'Хранилище недоступно. Откройте его и повторите.',
       );

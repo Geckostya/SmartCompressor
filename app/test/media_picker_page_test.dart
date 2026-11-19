@@ -219,6 +219,10 @@ void main() {
     await tapVisible(tester, find.text('Продолжить'));
     await tester.pumpAndSettle();
     expect(result?.entries.single.uri, 'content://test/0');
+    expect(result?.resolved.single, {
+      'uri': 'content://test/0',
+      'name': 'Фото 0.jpg',
+    });
   });
   testWidgets('more than twenty choices survive lifecycle refresh', (
     tester,

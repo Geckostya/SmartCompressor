@@ -91,7 +91,7 @@ void main() {
       '${jsonEncode({'peer': 'b' * 64, 'phoneName': 'Телефон Анны'})}\n',
     );
     await store.initialize();
-    store.server!.renameComputer('Рабочий ПК');
+    await store.server!.renameComputer('Рабочий ПК');
     final before = File('${dir.path}/journal.jsonl').readAsStringSync();
     final id = store.value.storeId;
     final parent = Directory('${root.path}/new-parent')..createSync();
@@ -245,7 +245,7 @@ void main() {
     final unrelated = File('${root.path}/data/${'a' * 32}/keep.txt')
       ..writeAsStringSync('keep');
     await store.initialize();
-    store.server!.clearWorkingFiles({'a' * 32, 'b' * 32, 'c' * 32});
+    await store.server!.clearWorkingFiles({'a' * 32, 'b' * 32, 'c' * 32});
     expect(input.existsSync(), isFalse);
     expect(unrelated.readAsStringSync(), 'keep');
     expect(
