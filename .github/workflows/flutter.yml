@@ -4,6 +4,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      upload_builds:
+        description: Upload installable Android and Windows previews
+        type: boolean
+        default: false
       include_api34:
         description: Run additional API34 diagnostics (software emulator may be unstable)
         type: boolean
@@ -79,6 +83,7 @@ jobs:
           --tested "$env:GITHUB_SHA"
           --output "$env:RUNNER_TEMP/smartcompressor-preview"
       - name: Upload private test build
+        if: github.event_name == 'workflow_dispatch' && inputs.upload_builds
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: SmartCompressor-${{ matrix.target }}-${{ github.event.pull_request.head.sha || github.sha }}
