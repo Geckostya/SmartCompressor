@@ -12,6 +12,9 @@ internal data class JpegMetadata(
     val hasDate: Boolean get() = ExifInterface.TAG_DATETIME_ORIGINAL in capture
 
     fun writeTo(file: File) {
+        if (position.isNotEmpty() && !hasLocation || capture.isNotEmpty() && !hasDate) {
+            throw MediaProblem("metadata_unsupported", "В исходнике неполная дата или геометка. Их нельзя сохранить без изменений; можно явно выключить сохранение метаданных.")
+        }
         if (!hasDate && !hasLocation) return
         val exif = ExifInterface(file)
         if (hasDate) capture.forEach { (tag, value) -> exif.setAttribute(tag, value) }

@@ -33,6 +33,7 @@ class MediaFacts {
       'audioChannels',
       'audioSampleRate',
       'audioBitrateBps',
+      'bitDepth',
     ]) {
       final value = raw[key];
       if (value == null) continue;
@@ -76,9 +77,31 @@ class MediaFacts {
       clean['hasExtraExif'] = extra;
     }
     const labels = {
-      'colorSpace': {'srgb', 'bt709', 'bt601', 'bt601-pal', 'bt601-ntsc'},
+      'container': {'MP4', 'MOV', 'WebM', 'MKV', '3GP'},
+      'colorConversion': {'hdr-to-sdr', 'full-to-limited', 'bt709-defaults'},
+      'videoCodec': {
+        'video/avc',
+        'video/hevc',
+        'video/x-vnd.on2.vp8',
+        'video/x-vnd.on2.vp9',
+      },
+      'audioCodec': {
+        'audio/mp4a-latm',
+        'audio/mpeg',
+        'audio/opus',
+        'audio/vorbis',
+        'audio/raw',
+      },
+      'colorSpace': {
+        'srgb',
+        'bt709',
+        'bt601',
+        'bt601-pal',
+        'bt601-ntsc',
+        'bt2020',
+      },
       'colorRange': {'full', 'limited'},
-      'colorTransfer': {'linear', 'sdr'},
+      'colorTransfer': {'linear', 'sdr', 'pq', 'hlg'},
     };
     for (final entry in labels.entries) {
       final value = raw[entry.key];
@@ -107,7 +130,31 @@ class MediaFacts {
   bool? flag(String key) => values[key] as bool?;
   String? text(String key) => values[key] as String?;
   String get mime => text('mime')!;
+  String get videoCodecLabel => switch (text('videoCodec')) {
+    'video/avc' => 'H.264',
+    'video/hevc' => 'HEVC/H.265',
+    'video/x-vnd.on2.vp8' => 'VP8',
+    'video/x-vnd.on2.vp9' => 'VP9',
+    _ => 'кодек не указан',
+  };
+
+  String? get audioCodecLabel => switch (text('audioCodec')) {
+    'audio/mp4a-latm' => 'AAC',
+    'audio/mpeg' => 'MP3',
+    'audio/opus' => 'Opus',
+    'audio/vorbis' => 'Vorbis',
+    'audio/raw' => 'PCM',
+    _ => null,
+  };
 }
+
+String? colorConversionLabel(String? conversion) => switch (conversion) {
+  'bt709-defaults' => 'В исходнике указана матрица BT.709. Для отсутствующих параметров цвета применим BT.709 SDR.',
+  'hdr-to-sdr' => 'HDR → SDR. Яркость и цвета изменятся, копия будет 8-битной.',
+  'full-to-limited' =>
+    'Полный диапазон → ограниченный. Уровни яркости будут пересчитаны.',
+  _ => null,
+};
 
 typedef MediaProperty = ({String label, String value});
 
@@ -127,6 +174,9 @@ List<MediaProperty> measuredProperties(MediaFacts facts) {
   const colors = {
     'srgb': 'sRGB',
     'bt709': 'BT.709',
+    'bt2020': 'BT.2020',
+    'pq': 'PQ (HDR)',
+    'hlg': 'HLG (HDR)',
     'bt601': 'BT.601',
     'bt601-pal': 'BT.601 PAL',
     'bt601-ntsc': 'BT.601 NTSC',
@@ -138,7 +188,12 @@ List<MediaProperty> measuredProperties(MediaFacts facts) {
   String color(String key) => colors[facts.text(key)] ?? 'не указан';
   final video = facts.mime == 'video/mp4';
   return [
-    (label: 'Формат', value: video ? 'MP4 · H.264' : 'JPEG'),
+    (
+      label: 'Формат',
+      value: video
+          ? '${facts.text('container') ?? 'MP4'} · ${facts.videoCodecLabel}'
+          : 'JPEG',
+    ),
     (
       label: 'Размер отображения',
       value: '${facts.integer('width')}×${facts.integer('height')}',
@@ -186,7 +241,14 @@ List<MediaProperty> measuredProperties(MediaFacts facts) {
         label: 'Общий битрейт контейнера',
         value: number('overallBitrateBps', ' бит/с'),
       ),
-      (label: 'Звук', value: facts.flag('hasAudio') == true ? 'AAC' : 'нет'),
+      (
+        label: 'Звук',
+        value: facts.flag('hasAudio') == true
+            ? facts.audioCodecLabel ?? 'кодек не указан'
+            : 'нет',
+      ),
+      if (facts.integer('bitDepth') case final depth?)
+        (label: 'Глубина цвета', value: '$depth бит'),
       if (facts.flag('hasAudio') == true) ...[
         (label: 'Каналов звука', value: number('audioChannels')),
         (label: 'Частота звука', value: number('audioSampleRate', ' Гц')),
@@ -202,7 +264,8 @@ List<MediaProperty> measuredProperties(MediaFacts facts) {
       if (facts.flag('colorTagsConflict') == true)
         (
           label: 'Цветовые теги',
-          value: 'MP4 и H.264 различаются. Показана интерпретация Android.',
+          value:
+              'MP4 и видеопоток различаются. Показана интерпретация Android.',
         ),
       (label: 'Диапазон цвета', value: color('colorRange')),
       (label: 'Передача яркости', value: color('colorTransfer')),

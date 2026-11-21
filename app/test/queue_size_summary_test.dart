@@ -86,6 +86,8 @@ void main() {
             home: const LocalWorkspace(),
           ),
         );
+        await tester.tap(find.byKey(const ValueKey('workspace-destination-1')));
+        await tester.pump();
         for (var i = 0; i < 100; i++) {
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 10)),

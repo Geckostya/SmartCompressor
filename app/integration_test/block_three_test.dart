@@ -14,6 +14,7 @@ import 'package:smart_compressor/sha256.dart';
 
 import 'jpeg_stream_test.dart' as jpeg;
 import 'support/thumbnail_video_fixture.dart';
+import 'support/workspace_ready.dart';
 
 const channel = MethodChannel('smartcompressor/media');
 
@@ -424,14 +425,39 @@ void main() {
             home: const LocalWorkspace(),
           ),
         );
+        await waitForWorkspaceReady(tester);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('workspace-destination-1')));
+        await tester.pumpAndSettle();
+        final failedJobs = find.byKey(const Key('jobs-failed'));
+        final jobsList = find.descendant(
+          of: find.byKey(const PageStorageKey('workspace-1')),
+          matching: find.byType(Scrollable),
+        );
+        await tester.scrollUntilVisible(failedJobs, 120, scrollable: jobsList);
+        await tester.ensureVisible(failedJobs);
+        await tester.pumpAndSettle();
+        await tester.tap(failedJobs.hitTestable());
         await tester.pumpAndSettle();
         expect(find.text('Удалить оригинал…'), findsNothing);
-        await tester.scrollUntilVisible(
-          find.byKey(ValueKey('change-destination-$id')),
-          300,
-          scrollable: find.byType(Scrollable).first,
+        // A built card action can still be below the viewport, behind the
+        // persistent navigation. Scroll until its actual tap target is exposed.
+        final changeDestination = find.byKey(
+          ValueKey('change-destination-$id'),
         );
-        await tester.tap(find.byKey(ValueKey('change-destination-$id')));
+        for (
+          var step = 0;
+          step < 30 && changeDestination.hitTestable().evaluate().isEmpty;
+          step++
+        ) {
+          await tester.drag(
+            find.byType(Scrollable).first,
+            const Offset(0, -150),
+          );
+          await tester.pumpAndSettle();
+        }
+        expect(changeDestination.hitTestable(), findsOneWidget);
+        await tester.tap(changeDestination.hitTestable());
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const Key('destination-album')),
@@ -441,15 +467,30 @@ void main() {
         FocusManager.instance.primaryFocus?.unfocus();
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.byKey(const Key('save-destination')));
-        await tester.tap(find.byKey(const Key('save-destination')));
-        await tester.pumpAndSettle();
-        final records = journal
+        List<Map> currentRecords() => journal
             .readAsLinesSync()
             .map((s) => jsonDecode(s) as Map)
             .where((j) => j['id'] == id)
             .toList();
+        final recordsBeforeSave = currentRecords().length;
+        await tester.tap(find.byKey(const Key('save-destination')));
+        await tester.pumpAndSettle();
+        // Settled animations do not mean that checkDestination or native
+        // publication has completed. The initial record is already failed;
+        // require a new terminal record before checking the real outcome.
+        final waiting = Stopwatch()..start();
+        var records = currentRecords();
+        while ((records.length <= recordsBeforeSave ||
+                !{'saved', 'failed'}.contains(records.last['phase'])) &&
+            waiting.elapsed < const Duration(seconds: 45)) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 100)),
+          );
+          await tester.pump();
+          records = currentRecords();
+        }
         final saved = records.last;
-        expect(saved['phase'], 'saved');
+        expect(saved['phase'], 'saved', reason: jsonEncode(records));
         expect(saved['attempt'], attempt);
         expect(saved['resultSha256'], encoded['sha256']);
         expect((saved['destination'] as Map)['album'], next.album);

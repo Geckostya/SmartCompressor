@@ -1,0 +1,514 @@
+{
+  "reviewVersion": 10,
+  "baseCommit": "d88040f126c5bffc7ee53bfaffa7fde1e2a026ce",
+  "sourceOrigin": "Verified v10 build checkpoint; no production source edits after build",
+  "files": [
+    {
+      "path": "app/DESIGN.md",
+      "sha256AtBuild": "f887e2a47182bfce5730aca540c8f4050226f26f6cde3cc5839be0b19e1cd8da",
+      "bytesAtBuild": 46688,
+      "gitBlob": "9073ee33d4c51d1e54d7b5bf41f121e86e0dc45d"
+    },
+    {
+      "path": "app/android/app/src/main/AndroidManifest.xml",
+      "sha256AtBuild": "d595e80c7e6d5f5f1848f2f9d336aa89d51003f87cae99afc085e7d53d60435b",
+      "bytesAtBuild": 3789,
+      "gitBlob": "ca92f316e45b019c5e426724837450fbe3750d8a"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/AppSettingsAccess.kt",
+      "sha256AtBuild": "8d8cd953387e6e7b3f6ba5bc39b6294e707bdd658e0a251b6e16164b21c35595",
+      "bytesAtBuild": 3274,
+      "gitBlob": "347ad686bb9a1b618f419819387185827df6fb5d"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/ForegroundWorkService.kt",
+      "sha256AtBuild": "c3584386b5d9d210b23e0dca81c8ea797f865397ad815aed2b622aa066d9a20d",
+      "bytesAtBuild": 5789,
+      "gitBlob": "c93ed8af9dc2ed828b62ff617ae7f9788f083ecd"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/MainActivity.kt",
+      "sha256AtBuild": "0f58fb552b3a53e22d90a3651671162bb1cf1fafe67168d388b1200f7b7969e9",
+      "bytesAtBuild": 41510,
+      "gitBlob": "3157bfb1eaad0823f2b50a5d1dd178e28ecaa460"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/MediaCatalog.kt",
+      "sha256AtBuild": "4c8c8ea2011dadd87f82c08cfd9dac7a8530dcbc1525723899710e01dfbc36e1",
+      "bytesAtBuild": 11284,
+      "gitBlob": "aa1d947369c74e511b2e1be7581355f766df1437"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/PerformanceCacheContext.kt",
+      "sha256AtBuild": "71aaf7da32b0489c5eb23bab874325d27b0959bc156f42ccfacf10570454f594",
+      "bytesAtBuild": 1331,
+      "gitBlob": "4b7125fbafe2093883dd13490426ce6f30ba2738"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/SavedMediaAccess.kt",
+      "sha256AtBuild": "b8704f63fb26719f436c6d6070a8102144f61606a2e1b240c1458df48f960da2",
+      "bytesAtBuild": 2472,
+      "gitBlob": "5a9aee71ffb307757ca12346bde83b81bc9ccd47"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/media/FileUseRegistry.kt",
+      "sha256AtBuild": "ce7975ec36ae78fa3138b99eb636870910106f388a70a27389116e52a5c46569",
+      "bytesAtBuild": 1195,
+      "gitBlob": "19836dfd1851e5bd59a9c4998ac076224d9bbd93"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/media/JpegMetadata.kt",
+      "sha256AtBuild": "073cb80560162a4d0f0c0d1029883b4efbbdbd2791b2e45464a33982e67350ca",
+      "bytesAtBuild": 3581,
+      "gitBlob": "1935de308fafdb6baf8849aa475d7cf81e99ce92"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/media/LocalMedia.kt",
+      "sha256AtBuild": "5c7cad7a95992079636b0eecc8c0b9d6e8dfff96a6e86701f38bd6fe5e2e39cd",
+      "bytesAtBuild": 57886,
+      "gitBlob": "e115806ccfe8af19624af7292063379cafb291f1"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/media/MediaTimings.kt",
+      "sha256AtBuild": "8ef0aacb402c38d301686dc5ad80f8072bb2a0deda6888152537b28c242cbd7e",
+      "bytesAtBuild": 1044,
+      "gitBlob": "ca351a81b32da12a2fcc0f3fb600e7e51e5b4c1e"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/media/MediaValidation.kt",
+      "sha256AtBuild": "2aace9639752a534adf62302463497b4c3c68e9dec80304e4c703786c253eab0",
+      "bytesAtBuild": 35213,
+      "gitBlob": "f1aedc9dfce03d391077b7f8b4352453d7b7bdda"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/media/MediaViewer.kt",
+      "sha256AtBuild": "6dcaaf84ee6d6b1cf719acee2b3c77f43aa3c79f8b0b087ecb16f81fb9fbbc74",
+      "bytesAtBuild": 12798,
+      "gitBlob": "6382966b626903030882dfae581e8dbcbd225667"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/media/Mp4CaptureMetadata.kt",
+      "sha256AtBuild": "21be864b55007127eb375372982b34b362cb907a14909d36a9c0d7b525d2e775",
+      "bytesAtBuild": 14538,
+      "gitBlob": "cc6c4e8b109c434255bf91861213f2410c9da02f"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/media/OriginalTrash.kt",
+      "sha256AtBuild": "2b7b6231be4d9df409c535aec68e37826f93e2c6600d3df8cbade7ec5290d17d",
+      "bytesAtBuild": 8807,
+      "gitBlob": "2fb584c26347c419851efd32fb5041df04b78802"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/media/SourceAccess.kt",
+      "sha256AtBuild": "ae5e46ca6bff1fe437f044fbd295688dd878330744f422f830a326c7c23fc185",
+      "bytesAtBuild": 5949,
+      "gitBlob": "78a2ad28363e2414b3879a46e34a53377985c773"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/media/SourceStamp.kt",
+      "sha256AtBuild": "42f78206210b5047324409a3e53c42e95c2f374951844e0ef8427a83d017e654",
+      "bytesAtBuild": 1429,
+      "gitBlob": "28b9a38315983a793aebd19ad0cb18dab03fd7d2"
+    },
+    {
+      "path": "app/android/app/src/main/kotlin/com/example/smart_compressor/media/codec/CompressionEngine.kt",
+      "sha256AtBuild": "0d617c261985a6094d3360c8306c224ecf7a5473c110405f89e80e9f430398fd",
+      "bytesAtBuild": 23107,
+      "gitBlob": "d783c4eff127d8abe40ed135a52cd453e9a334dd"
+    },
+    {
+      "path": "app/android/app/src/test/kotlin/com/example/smart_compressor/media/FileUseRegistryTest.kt",
+      "sha256AtBuild": "cb7cff88b3412f8612c23f5e18af05775af3819205564e17be6a3d44c06cb874",
+      "bytesAtBuild": 1444,
+      "gitBlob": "a8674b32532ede9a647ba38acb41ce66620b1372"
+    },
+    {
+      "path": "app/android/app/src/test/kotlin/com/example/smart_compressor/media/MediaTimingsTest.kt",
+      "sha256AtBuild": "7f30f53c69307ece7d7bb2e8f4963e324169e97c179a5ae8a02dc2675085b90a",
+      "bytesAtBuild": 1105,
+      "gitBlob": "7ae801745e935ef7ac5088305289cadb6a27332d"
+    },
+    {
+      "path": "app/android/app/src/test/kotlin/com/example/smart_compressor/media/Mp4CaptureMetadataTest.kt",
+      "sha256AtBuild": "6b4fd5a0c28ec426886de7f500993fdc0ff91094acf1df6e6f6c5ab9e2e8e406",
+      "bytesAtBuild": 8500,
+      "gitBlob": "dbcaac86acab262f52089417000254da70c0f79a"
+    },
+    {
+      "path": "app/integration_test/comparison_android_test.dart",
+      "sha256AtBuild": "672465cbb2618beb403d06cb27badb3cb189658facdf981ad952648e102261e7",
+      "bytesAtBuild": 12249,
+      "gitBlob": "af4ed72cad9febb2a807338c8bd38adc57c04992"
+    },
+    {
+      "path": "app/integration_test/comparison_geometry_probe_test.dart",
+      "sha256AtBuild": "1d983fd7e2ec5380e9d82bb38a2cf39000bdc19f9b4b33923c75d6d8b02a8198",
+      "bytesAtBuild": 5967,
+      "gitBlob": "35889c7680a0b42274fc247cccc63fdd1c7194c8"
+    },
+    {
+      "path": "app/integration_test/comparison_layout_test.dart",
+      "sha256AtBuild": "c0f3b85815827e1cf87209e46d157d50235dfef39b178a0ae3295c45372fcd3b",
+      "bytesAtBuild": 9311,
+      "gitBlob": "83d232a3c7b0c14bff8d98da0eb7c25dc019dee0"
+    },
+    {
+      "path": "app/integration_test/comparison_stability_android_test.dart",
+      "sha256AtBuild": "3419f02c513a94ffc5b7e7cbc3c74423ac028be6f5870834d76f15af8b8b28ba",
+      "bytesAtBuild": 13609,
+      "gitBlob": "729f860f6145d09d0dc82e5da75b41afdf9465bc"
+    },
+    {
+      "path": "app/integration_test/gallery_performance_test.dart",
+      "sha256AtBuild": "274b9a3f191780139e34bf86bb234d0162d54353d8e6348e56434960f1e53111",
+      "bytesAtBuild": 7095,
+      "gitBlob": "1abb1a3fd4fdf977177f4f6dea24bc72a8c7d2f0"
+    },
+    {
+      "path": "app/integration_test/queue_media_test.dart",
+      "sha256AtBuild": "e647e130939434f75720bc0356032301e4b3bddab1c86212d37e194683133f34",
+      "bytesAtBuild": 17908,
+      "gitBlob": "04094e3effe06264593b03321fa64542bacb4e5f"
+    },
+    {
+      "path": "app/integration_test/queue_pipeline_benchmark_test.dart",
+      "sha256AtBuild": "1106b993a9613fdc0d4494f2c1dd14ba6a3298e678604b39aae4dd73e88788ca",
+      "bytesAtBuild": 7480,
+      "gitBlob": "e09674ae19d0643476301f2e0095e6502385f0ac"
+    },
+    {
+      "path": "app/integration_test/saved_results_android_test.dart",
+      "sha256AtBuild": "6689719e9205774c4e2d7340781cab0f5b7b01662edffa20a50f6c81dbfb7ca2",
+      "bytesAtBuild": 9592,
+      "gitBlob": "e3675c4b11e7e1e6f602c7baf1033593a2b37666"
+    },
+    {
+      "path": "app/integration_test/screen_audit_test.dart",
+      "sha256AtBuild": "6c4ca21c5bf722f6d7d030ad7532fa918d4c45644595119718174b773ae7f152",
+      "bytesAtBuild": 17879,
+      "gitBlob": "4a4f7e3306c04e46b3bff97818fc138d16b708ce"
+    },
+    {
+      "path": "app/integration_test/support/comparison_video_fixture.dart",
+      "sha256AtBuild": "75ee3377beea5273acba89f6c128bd590994face7e3a86964578152c18e34ef8",
+      "bytesAtBuild": 326151,
+      "gitBlob": "7dd2f88d7d77cc72ce51f84a9fb9f900f0d2cf7e"
+    },
+    {
+      "path": "app/integration_test/xiaomi_eta_test.dart",
+      "sha256AtBuild": "0fd840f1e9f4eb1ead74594ae69dfff420397e331dc4c69d439ff54a59a4467b",
+      "bytesAtBuild": 16353,
+      "gitBlob": "ddcfba07456dd3de31e9140c36eb93de9e8f57c2"
+    },
+    {
+      "path": "app/lib/app_settings.dart",
+      "sha256AtBuild": "71f91b83754401d3a5696a1c78948debaa9896c4d85468e745ce174baa7cc0fc",
+      "bytesAtBuild": 5791,
+      "gitBlob": "038260b6afa20dc6c6414bc2e1b286385b6fb389"
+    },
+    {
+      "path": "app/lib/catalog_selection.dart",
+      "sha256AtBuild": "63c61f7da71bba47787337a38df6c250033533af0da164656ca56f8dccf8f2ce",
+      "bytesAtBuild": 1500,
+      "gitBlob": "55b92d6eb87c17b0b3718b648450970870cf4c0e"
+    },
+    {
+      "path": "app/lib/companion_client.dart",
+      "sha256AtBuild": "2d47424b50663572c6a6afd5d1bc25c4d8d9dbf6a18b6dcbe9f3085f4d616435",
+      "bytesAtBuild": 17576,
+      "gitBlob": "1eaa4ed141bbc7b43e3e10471829aea2eac3d27d"
+    },
+    {
+      "path": "app/lib/companion_server.dart",
+      "sha256AtBuild": "0f9a52ca3d51d40aea2f175b538650a1e9b5840bfa42d66d83930a0e7317e2ef",
+      "bytesAtBuild": 63053,
+      "gitBlob": "547e0dac7c986612104757cc4cb65106c9b1d96c"
+    },
+    {
+      "path": "app/lib/companion_workspace.dart",
+      "sha256AtBuild": "888551968fe866622f289871665038edb77a01263dc89370b08aeaeebf369331",
+      "bytesAtBuild": 38050,
+      "gitBlob": "7dc5e28b157b06d2c52e55006f55875de240e841"
+    },
+    {
+      "path": "app/lib/comparison_controls.dart",
+      "sha256AtBuild": "9b00f8e8809e500db3c8a25d59370ab11fba56e8ea1dc99028845c5e94e94cdc",
+      "bytesAtBuild": 16393,
+      "gitBlob": "e0535db9a391dde65ee5f4411aeb6e86d5b0b68a"
+    },
+    {
+      "path": "app/lib/history_dialogs.dart",
+      "sha256AtBuild": "ecc9884dc3e2f5740c534879d37e2252df78b3270f905340e3e080db6c11993b",
+      "bytesAtBuild": 5193,
+      "gitBlob": "f84e641475d50d8157d5bcc5d210c68175a46f36"
+    },
+    {
+      "path": "app/lib/job_history.dart",
+      "sha256AtBuild": "4b8d3d9a7d70b9c89e7037910377ab42ab6cde332bd7ae3a216d776ab5acf727",
+      "bytesAtBuild": 5022,
+      "gitBlob": "8d521e30749450b5f432d31f70e2151e2450c78f"
+    },
+    {
+      "path": "app/lib/live_progress.dart",
+      "sha256AtBuild": "a17bcefa717c3935d67176721716999d0e3eb5cc973a1421d4dead5411a795ab",
+      "bytesAtBuild": 2775,
+      "gitBlob": "298e9a8498f18c7197e2f6034c262e5450c9306b"
+    },
+    {
+      "path": "app/lib/local_jobs.dart",
+      "sha256AtBuild": "2168fd190d7eb1558d3e0c9476a37e2b34bcbedd4b74974f9a2990f5cd3eaf81",
+      "bytesAtBuild": 133339,
+      "gitBlob": "8e13879f7e396a155d3b2fc9b71a2f6ca890105e"
+    },
+    {
+      "path": "app/lib/main.dart",
+      "sha256AtBuild": "9be1f20ba9b3709dd519dda4424d8e72ffe712df868a51d250f1ce3cb55edb18",
+      "bytesAtBuild": 75371,
+      "gitBlob": "6f3fd24ff754fcfecb0f1897c9c2fffe7b71695d"
+    },
+    {
+      "path": "app/lib/media_picker_page.dart",
+      "sha256AtBuild": "d94697b65ae646e724cf81eea621c358f18b18ad0608e0080f724574d7939d79",
+      "bytesAtBuild": 37588,
+      "gitBlob": "fda365c9581071cd8ba64ac56ab5d037f8db5a22"
+    },
+    {
+      "path": "app/lib/media_report_dialogs.dart",
+      "sha256AtBuild": "9d7f84c23f9c58eb0352c56f8fb6e5a55240e6d1aff274a3fb15bf173f3cf100",
+      "bytesAtBuild": 15850,
+      "gitBlob": "08dbecb83528191bd92875b3ef0d28ef3a96a71b"
+    },
+    {
+      "path": "app/lib/media_viewer.dart",
+      "sha256AtBuild": "42975c508fd63b075327c745cabff369d63e6b28c77e3fa6ebeee04160f77b6e",
+      "bytesAtBuild": 34548,
+      "gitBlob": "b5563476cebe8653d9d20cfbd9696781abce1958"
+    },
+    {
+      "path": "app/lib/performance_cache.dart",
+      "sha256AtBuild": "b1896b9b523a503d2695b8202a04cb85e568511130adc5ab71a17974500a6b56",
+      "bytesAtBuild": 10777,
+      "gitBlob": "250f7532c62cb0d75e47da9e3dbde2ca47d01f67"
+    },
+    {
+      "path": "app/lib/queue_progress.dart",
+      "sha256AtBuild": "f1599b606b6ac3f04d0d52ebd279d3f258c278e7ed5543410faa84b3e2a87264",
+      "bytesAtBuild": 4364,
+      "gitBlob": "4af925f2dcf2f6884571b773d343d87ab2f96c9c"
+    },
+    {
+      "path": "app/lib/saved_media_access.dart",
+      "sha256AtBuild": "a7bb394b0317078d98976c9ebf80dc9fe3d59b8e29970e0bf771ab8043e2b5d5",
+      "bytesAtBuild": 1138,
+      "gitBlob": "620f232c8ab5cc13e5c34058abc53fe90aa34b4d"
+    },
+    {
+      "path": "app/lib/saved_result_card.dart",
+      "sha256AtBuild": "c17cf56cfb42e81f30b3e235edb285a641f94522215040ba222181afde4aa364",
+      "bytesAtBuild": 8710,
+      "gitBlob": "771c682a8a9ba763df998c790afcf4b2407b2aeb"
+    },
+    {
+      "path": "app/lib/selection_thumbnail_view.dart",
+      "sha256AtBuild": "6ce608d471d8233e86059512b164e82c480fe1dd658a34ad2ed91ba83549f770",
+      "bytesAtBuild": 6182,
+      "gitBlob": "b5434b2c404ab5f5e99049711399d9dcefa8354f"
+    },
+    {
+      "path": "app/lib/selection_thumbnails.dart",
+      "sha256AtBuild": "a25112a7b3b6e0c4a457694a58dce9c1b8717db459460aaaa9e41eeddd90362f",
+      "bytesAtBuild": 5863,
+      "gitBlob": "ccfa73bd9bea252b01ec41dd2e754817bc6329e1"
+    },
+    {
+      "path": "app/lib/settings_page.dart",
+      "sha256AtBuild": "1ec7ae1ae8b643b2a33a23a8023275f00639b2bc565dc0079465cba7528bb6b1",
+      "bytesAtBuild": 26779,
+      "gitBlob": "7b27072be941a8acf095538821ad757c169b174f"
+    },
+    {
+      "path": "app/lib/workspace_items.dart",
+      "sha256AtBuild": "e593374416b12909c826c6431339dee99365de836e081f3a92b24d912647124a",
+      "bytesAtBuild": 304,
+      "gitBlob": "45e404955b93f61b564ea1fc2bf37ec724330669"
+    },
+    {
+      "path": "app/pubspec.lock",
+      "sha256AtBuild": "adb71a416b7c37428a5260c852937263d9883509f1f1d35f283c4a491ac8ac02",
+      "bytesAtBuild": 8532,
+      "gitBlob": "a0a131da39f9a83d8fa2ab9b93cccd40e904e8f1"
+    },
+    {
+      "path": "app/pubspec.yaml",
+      "sha256AtBuild": "088e2b2a5168d5a6a19e552dffc36f02bbfbb269f72dd393aa66a2990b2ddee5",
+      "bytesAtBuild": 4087,
+      "gitBlob": "5b29d2229bc4e14666acbd5c3d965d60d37cfdc1"
+    },
+    {
+      "path": "app/test/app_settings_test.dart",
+      "sha256AtBuild": "e8c0d6dfe7df382c412d031dc766a83d63fda2e17c38fac4a1c63dff0f641a74",
+      "bytesAtBuild": 6497,
+      "gitBlob": "2c605320f4f0f08b38226bc0a6deaca0f79da172"
+    },
+    {
+      "path": "app/test/bottom_pick_action_test.dart",
+      "sha256AtBuild": "f8f76fa35d4792da48b87c4d37ec9ca428bf50ac725b15a17f3b1cf0f4c95e1c",
+      "bytesAtBuild": 5801,
+      "gitBlob": "fbe48362b75573dd62577c5b2841ca4af696e513"
+    },
+    {
+      "path": "app/test/companion_client_test.dart",
+      "sha256AtBuild": "af8aadfba52c0a6d0402b8200e92e3827f5e16cc776f26b2234be221742c8a48",
+      "bytesAtBuild": 6707,
+      "gitBlob": "97b2b1bf4bd64d6ba0386de02dc0ed377229d37d"
+    },
+    {
+      "path": "app/test/live_progress_test.dart",
+      "sha256AtBuild": "9e629188cce515e57a25dfdd18b42c133a944b99c94ebbafdfcaabffc9e2fdc1",
+      "bytesAtBuild": 2350,
+      "gitBlob": "39b331e92bc4d28c9180334692a0470e116644f0"
+    },
+    {
+      "path": "app/test/local_jobs_test.dart",
+      "sha256AtBuild": "727b1d61d0eab70d11439a600571c13efafec639af280d6323ab50020ba79a2f",
+      "bytesAtBuild": 43725,
+      "gitBlob": "054e1f7228ad67967c2e6fe3bbc6b5c8e5af2547"
+    },
+    {
+      "path": "app/test/local_live_progress_test.dart",
+      "sha256AtBuild": "7ac9213e7f84b8c259f7c261113319cfea3db55981abe51c4479698582a54c13",
+      "bytesAtBuild": 7554,
+      "gitBlob": "f0428cf5fde3d26af802927759899f6583f44e0b"
+    },
+    {
+      "path": "app/test/local_performance_cache_test.dart",
+      "sha256AtBuild": "c1d15c7a8ad64d94c7e90d5ae19768b5363443928daee08bcc76bdfabb8ef2cf",
+      "bytesAtBuild": 7746,
+      "gitBlob": "12abf99500c3d740259c51d46208d5e3874d3bb9"
+    },
+    {
+      "path": "app/test/local_workspace_navigation_test.dart",
+      "sha256AtBuild": "ad44f3b9f9805455e0999cc66b34f6ae510a823e8a319606f2a30c7712100cfa",
+      "bytesAtBuild": 7350,
+      "gitBlob": "4ad24cd74f3cef02a3a50f5ae7e61dfaba2241f0"
+    },
+    {
+      "path": "app/test/media_report_dialogs_test.dart",
+      "sha256AtBuild": "aab68b256dff1cd4b21331be97e07b78b4d255112d0536b6de7976453b9f613a",
+      "bytesAtBuild": 8026,
+      "gitBlob": "17e3d29f34e73a8594f6c19f43a242582bea797b"
+    },
+    {
+      "path": "app/test/media_selection_regression_test.dart",
+      "sha256AtBuild": "10ad05730ecd089be7bc957deae26afe3968a55fc58c1a99547cca0f8156ac1a",
+      "bytesAtBuild": 11895,
+      "gitBlob": "884ad143b3fceafce023fb06a17fc22a0182f0eb"
+    },
+    {
+      "path": "app/test/media_viewer_test.dart",
+      "sha256AtBuild": "404261d4b78a376a2e059ad82ed10ae9891e57d71d1ec1afdd0b0f3c54ed3077",
+      "bytesAtBuild": 25983,
+      "gitBlob": "084f188935dcadb55ef9eb00db64345b2ce551c4"
+    },
+    {
+      "path": "app/test/performance_cache_test.dart",
+      "sha256AtBuild": "42ab37ab9c6f4a7895c6448d47cdb13700e82bb08b463fb540c5f69800c15732",
+      "bytesAtBuild": 11355,
+      "gitBlob": "89df1e1fe350e50e0872bdc8b453f9cd68466b85"
+    },
+    {
+      "path": "app/test/profile_options_test.dart",
+      "sha256AtBuild": "e67d125aaadbbdbf6ae897c212711496e8ed6ac000ab66fdab4b156e5f536780",
+      "bytesAtBuild": 22915,
+      "gitBlob": "c57d99aab3bb9972139de57a99808094e1a1c302"
+    },
+    {
+      "path": "app/test/publication_action_visibility_test.dart",
+      "sha256AtBuild": "9bb07612c97d724a86fced000e09c853eab54e9e69b3fd62e021b2f9b4190f39",
+      "bytesAtBuild": 4723,
+      "gitBlob": "60564162ffcb11e02e372d69628b032305e40ca6"
+    },
+    {
+      "path": "app/test/queue_append_test.dart",
+      "sha256AtBuild": "3f83613442e7dc420385abb13f0801d6a4052c984f24ac0ee0b2ea4fa40955ee",
+      "bytesAtBuild": 15045,
+      "gitBlob": "b4973d2002f34826a02d5c3a6cedd2954d0c5264"
+    },
+    {
+      "path": "app/test/queue_progress_test.dart",
+      "sha256AtBuild": "48e18f4cc2a0fe2203ef1f6ee6aef3eb69610e1f7679581ed1b979665450a4b7",
+      "bytesAtBuild": 2691,
+      "gitBlob": "b47d59a1efb2abfc1551fd8bd6ed47a25ef2ea77"
+    },
+    {
+      "path": "app/test/recoverable_copy_trash_test.dart",
+      "sha256AtBuild": "35326e3a021524e75394dc92dd6b4161eac21e52a3a0aaf0a57e358dc37750bd",
+      "bytesAtBuild": 5308,
+      "gitBlob": "9bf371ce0340181b5420fdf62cbfed5a0ee4b971"
+    },
+    {
+      "path": "app/test/saved_results_test.dart",
+      "sha256AtBuild": "0e91ba99c5014a6831ea4c2022755e7fb66724b5b3f37bf4ea0b4e4446d9e43e",
+      "bytesAtBuild": 12356,
+      "gitBlob": "4d1bdc23e215ee7715855446ceb1143eb3cba936"
+    },
+    {
+      "path": "app/test/settings_page_test.dart",
+      "sha256AtBuild": "fa521acdf45bb6795e94fbc399f736e9e5ea3978598876612a58a5e0848e8f29",
+      "bytesAtBuild": 11466,
+      "gitBlob": "70fffcda5787a1e49eaf5f648e1d6daf3f85ca2b"
+    },
+    {
+      "path": "app/test/workspace_items_test.dart",
+      "sha256AtBuild": "ab259aa6e3e296a8dc749649e30bacfa7ef8bd5510591f459e8cc60781b30219",
+      "bytesAtBuild": 1170,
+      "gitBlob": "6677e060af6d64b30cfb7bdd0d60c12bd43b43e2"
+    },
+    {
+      "path": "app/test_driver/integration_test.dart",
+      "sha256AtBuild": "2f80a384a6d27eaff7c355e92644a0ab171504857103a4d53579236e8ecdb05f",
+      "bytesAtBuild": 109,
+      "gitBlob": "b38629cca97bc2fd126eba080d20252926cf2868"
+    },
+    {
+      "path": "app/tool/replay_eta_cache.dart",
+      "sha256AtBuild": "e8dbea489e411004cff0a9f7794515ae6952c2518258222a4363173de7ee720c",
+      "bytesAtBuild": 5841,
+      "gitBlob": "8944b72023734d2934fe0d7a7c8be46531614b27"
+    },
+    {
+      "path": "app/windows/runner/CMakeLists.txt",
+      "sha256AtBuild": "84a1011c381ed81c7459fe303c36ea44327b146f05c5d35563afa63c73055195",
+      "bytesAtBuild": 2354,
+      "gitBlob": "b6663c76133bf3627e33e78557e7fe33a85a3a32"
+    },
+    {
+      "path": "app/windows/runner/media_worker.cpp",
+      "sha256AtBuild": "3230f0b69926d3d92352e79ab77f9d9658d98974493e1cbcd5c2b96c9023eb8e",
+      "bytesAtBuild": 42010,
+      "gitBlob": "464e37e57e30f7a4bb81053ac4cb06fdda841857"
+    }
+  ],
+  "excludedGeneratedWindowsFiles": [
+    "app/windows/flutter/generated_plugin_registrant.cc",
+    "app/windows/flutter/generated_plugins.cmake"
+  ],
+  "apk": {
+    "name": "SmartCompressor-comparison-v10-review-2026-11-16.apk",
+    "bytes": 20462647,
+    "sha256": "7f18463cc7a40b7b2a2ab41ef4b4750222c1313ac6f6fab1299d8de139e4226e",
+    "versionCode": 10,
+    "versionName": "1.0.0",
+    "abi": "arm64-v8a",
+    "certificateSha256": "8254d3591e1cd4431b2f6e0f8a709a09c2ddd8be92a1f873f4344f5d4ef6302b"
+  },
+  "flutter": {
+    "frameworkVersion": "3.47.9",
+    "frameworkRevision": "c197ca5199e9ee5661e865596c9c07294dfab51c",
+    "engineRevision": "89c39edfdfae2949f6806e4a315c0c08522238b7",
+    "dartSdkVersion": "3.13.7"
+  },
+  "buildCommand": "flutter build apk --release --target-platform android-arm64 --build-number 10",
+  "signing": "Existing local debug certificate; private keystore is intentionally not in source control. Exact binary reproducibility/signature requires that original key."
+}

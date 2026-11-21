@@ -8,11 +8,22 @@ import 'package:flutter/services.dart';
 import 'companion_client.dart' show isCompanionLanAddress;
 import 'companion_server.dart';
 import 'history_dialogs.dart';
+import 'workspace_navigation.dart';
 import 'device_identity_dialogs.dart';
 import 'companion_storage.dart';
+import 'companion_recovery_hint.dart';
 import 'companion_storage_page.dart';
+import 'selection_thumbnails.dart';
+import 'selection_thumbnail_view.dart';
+import 'media_viewer.dart';
 
 String _size(int bytes) => '${(bytes / (1024 * 1024)).toStringAsFixed(2)} МиБ';
+
+String _modified(int seconds) {
+  if (seconds <= 0 || seconds > 253402300799) return 'Дата неизвестна';
+  final date = DateTime.fromMillisecondsSinceEpoch(seconds * 1000).toLocal();
+  return '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.${date.year}';
+}
 
 class CompanionEntry extends StatefulWidget {
   const CompanionEntry({super.key, this.storage});
@@ -27,6 +38,9 @@ class _CompanionEntryState extends State<CompanionEntry> {
   late final AppLifecycleListener _lifecycle;
   late final CompanionStorage _storage;
   CompanionServer? get _server => _storage.server;
+  late final _thumbnails = SelectionThumbnails(
+    load: (id, digest) async => _server?.jobThumbnail(id, digest),
+  );
   bool? _powerApplied;
   bool _powerUpdating = false;
   Map<String, String>? _addresses;
@@ -34,6 +48,47 @@ class _CompanionEntryState extends State<CompanionEntry> {
   String? _message;
   bool _busy = false;
   bool _exitPending = false;
+  int _section = 0;
+
+  Future<void> _previewJob(Json job) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final file = await _server?.jobPreviewFile(
+        job['id'] as String,
+        job['sha256'] as String,
+      );
+      if (file == null) throw StateError('Файл уже недоступен или изменился.');
+      if (!mounted) return;
+      await showMediaViewer(
+        context,
+        title: job['displayName'] as String? ?? 'Просмотр',
+        sources: [
+          ViewerSource(
+            uri: file.absolute.uri.toString(),
+            label: 'Файл на ПК',
+            mime: job['mime'] as String,
+            worker: _storage.worker,
+            external: () =>
+                const MethodChannel('smartcompressor/companion')
+                    .invokeMethod<void>('previewMedia', file.absolute.path),
+          ),
+        ],
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Не удалось открыть файл. Проверьте его наличие и приложение просмотра JPEG/MP4.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   void initState() {
@@ -51,6 +106,7 @@ class _CompanionEntryState extends State<CompanionEntry> {
 
   @override
   void dispose() {
+    _thumbnails.dispose();
     _window.setMethodCallHandler(null);
     _lifecycle.dispose();
     _storage.removeListener(_storageChanged);
@@ -204,6 +260,8 @@ class _CompanionEntryState extends State<CompanionEntry> {
           server.clearHistory(ids);
         case HistoryAction.report:
           await showDiagnosticReport(context, server.diagnosticReport());
+        case HistoryAction
+            .restore: // Local Android archive is not offered here.
         case null:
           break;
       }
@@ -399,196 +457,292 @@ class _CompanionEntryState extends State<CompanionEntry> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Спутник SmartCompressor')),
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, size) => Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1192),
-              child: ListView(
-                padding: EdgeInsets.symmetric(
-                  horizontal: size.maxWidth <= 750 ? 15 : 32,
-                  vertical: 12,
-                ),
-                children: [
-                  Text(
-                    'Подключение телефона',
-                    style: theme.textTheme.headlineSmall,
+      body: WorkspaceNavigation(
+        selectedIndex: _section,
+        onSelected: (index) => setState(() => _section = index),
+        labels: const ['Обзор', 'Задания', 'Устройства', 'Хранилище'],
+        icons: const [
+          Icons.home_outlined,
+          Icons.view_list_outlined,
+          Icons.devices_outlined,
+          Icons.folder_outlined,
+        ],
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, size) => Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1192),
+                child: ListView(
+                  key: PageStorageKey('companion-$_section'),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: size.maxWidth <= 750 ? 15 : 32,
+                    vertical: 12,
                   ),
-                  const SizedBox(height: 12),
-                  if (storageLoaded) ...[
-                    DeviceIdentityDetails(
-                      computerName: _server!.computerName,
-                      phoneName: _server!.phoneName,
-                      certificateDigest: _server!.certificateDigest,
-                      pairingId: _server!.pairingId,
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      online
-                          ? paired
-                                ? 'Телефон подключён · ${_server!.address!.authority}'
-                                : 'Приём включён · ${_server!.address!.authority}'
-                          : paired
-                          ? 'Приём выключен · телефон сохранён'
-                          : 'Приём выключен',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  if (addresses == null)
-                    const LinearProgressIndicator(
-                      semanticsLabel: 'Проверяем сетевые подключения',
-                    )
-                  else if (addresses.isEmpty)
-                    const Text('Подключите компьютер к локальной сети.')
-                  else
-                    DropdownButtonFormField<String>(
-                      key: ValueKey(_address),
-                      initialValue: _address,
-                      decoration: const InputDecoration(
-                        labelText: 'Сетевой адрес',
+                  children: [
+                    if (_section == 0 || _section == 2) ...[
+                      Text(
+                        _section == 0 ? 'Обзор' : 'Подключение телефона',
+                        style: theme.textTheme.headlineSmall,
                       ),
-                      isExpanded: true,
-                      items: addresses.entries
-                          .map(
-                            (entry) => DropdownMenuItem(
-                              value: entry.key,
-                              child: Text(
-                                '${entry.key} · ${entry.value}',
-                                overflow: TextOverflow.ellipsis,
+                      const SizedBox(height: 12),
+                      if (_section == 2 && storageLoaded) ...[
+                        DeviceIdentityDetails(
+                          computerName: _server!.computerName,
+                          phoneName: _server!.phoneName,
+                          certificateDigest: _server!.certificateDigest,
+                          pairingId: _server!.pairingId,
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          online
+                              ? paired
+                                    ? 'Телефон подключён · ${_server!.address!.authority}'
+                                    : 'Приём включён · ${_server!.address!.authority}'
+                              : paired
+                              ? 'Приём выключен · телефон сохранён'
+                              : 'Приём выключен',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (_section == 0) ...[
+                        if (addresses == null)
+                          const LinearProgressIndicator(
+                            semanticsLabel: 'Проверяем сетевые подключения',
+                          )
+                        else if (addresses.isEmpty)
+                          const Text('Подключите компьютер к локальной сети.')
+                        else
+                          DropdownButtonFormField<String>(
+                            key: ValueKey(_address),
+                            initialValue: _address,
+                            decoration: const InputDecoration(
+                              labelText: 'Сетевой адрес',
+                            ),
+                            isExpanded: true,
+                            items: addresses.entries
+                                .map(
+                                  (entry) => DropdownMenuItem(
+                                    value: entry.key,
+                                    child: Text(
+                                      '${entry.key} · ${entry.value}',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: online || _busy
+                                ? null
+                                : (value) => setState(() => _address = value),
+                          ),
+                      ],
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 12,
+                        children: [
+                          if (_section == 0)
+                            FilledButton.icon(
+                              onPressed:
+                                  _busy ||
+                                      _storage.busy ||
+                                      _address == null ||
+                                      !storageLoaded
+                                  ? null
+                                  : _toggle,
+                              icon: Icon(
+                                online ? Icons.stop_outlined : Icons.play_arrow,
+                              ),
+                              label: Text(
+                                online ? 'Выключить приём' : 'Включить приём',
                               ),
                             ),
-                          )
-                          .toList(),
-                      onChanged: online || _busy
-                          ? null
-                          : (value) => setState(() => _address = value),
-                    ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 12,
-                    children: [
-                      FilledButton.icon(
-                        onPressed:
-                            _busy ||
-                                _storage.busy ||
-                                _address == null ||
-                                !storageLoaded
-                            ? null
-                            : _toggle,
-                        icon: Icon(
-                          online ? Icons.stop_outlined : Icons.play_arrow,
-                        ),
-                        label: Text(
-                          online ? 'Выключить приём' : 'Включить приём',
-                        ),
+                          if (_section == 2)
+                            TextButton.icon(
+                              onPressed: _busy ? null : _rename,
+                              icon: const Icon(Icons.edit_outlined),
+                              label: const Text('Имя компьютера'),
+                            ),
+                          if (_section == 2 && online && !paired)
+                            OutlinedButton.icon(
+                              onPressed: _busy ? null : _copy,
+                              icon: const Icon(Icons.copy),
+                              label: const Text('Скопировать приглашение'),
+                            ),
+                          if (_section == 2 && paired)
+                            OutlinedButton(
+                              onPressed: _busy ? null : _revoke,
+                              child: const Text('Отозвать доступ'),
+                            ),
+                          if (_section == 0 && !online)
+                            TextButton(
+                              onPressed: _busy ? null : _scan,
+                              child: const Text('Обновить адреса'),
+                            ),
+                        ],
                       ),
-                      TextButton.icon(
-                        onPressed: _busy ? null : _rename,
-                        icon: const Icon(Icons.edit_outlined),
-                        label: const Text('Имя компьютера'),
-                      ),
-                      if (online && !paired)
-                        OutlinedButton.icon(
-                          onPressed: _busy ? null : _copy,
-                          icon: const Icon(Icons.copy),
-                          label: const Text('Скопировать приглашение'),
+                      if (_section == 2 && !online)
+                        const Text(
+                          'Включите приём в разделе «Обзор», '
+                          'чтобы создать приглашение.',
                         ),
-                      if (paired)
-                        OutlinedButton(
-                          onPressed: _busy ? null : _revoke,
-                          child: const Text('Отозвать доступ'),
+                      if (_section == 0) ...[
+                        const SizedBox(height: 16),
+                        const Text(
+                          'Выбирайте файлы на телефоне. Здесь видны '
+                          'приём, обработка и возврат копий.',
                         ),
-                      if (!online)
-                        TextButton(
-                          onPressed: _busy ? null : _scan,
-                          child: const Text('Обновить адреса'),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: () => setState(() => _section = 1),
+                            icon: const Icon(Icons.view_list_outlined),
+                            label: Text('Задания: ${jobs.length}'),
+                          ),
                         ),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: () => setState(() => _section = 2),
+                            icon: const Icon(Icons.devices_outlined),
+                            label: const Text(
+                              'Подключить или проверить телефон',
+                            ),
+                          ),
+                        ),
+                        if (_storage.needsSetup || _storage.error != null)
+                          TextButton(
+                            onPressed: () => setState(() => _section = 3),
+                            child: const Text('Настроить хранилище для приёма'),
+                          ),
+                      ],
                     ],
-                  ),
-                  if (_busy) ...[
-                    const SizedBox(height: 12),
-                    const LinearProgressIndicator(
-                      semanticsLabel: 'Меняем состояние приёма',
-                    ),
-                  ],
-                  if (_message case final message?) ...[
-                    const SizedBox(height: 12),
-                    Semantics(liveRegion: true, child: Text(message)),
-                  ],
-                  const SizedBox(height: 18),
-                  Text('Хранилище ПК', style: theme.textTheme.headlineSmall),
-                  const SizedBox(height: 8),
-                  SelectableText(_storage.value.root),
-                  if (_storage.needsSetup)
-                    const Text(
-                      'Перед включением приёма выберите рабочую папку.',
-                    ),
-                  if (_storage.error != null)
-                    Semantics(liveRegion: true, child: Text(_storage.error!)),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: _busy || _storage.busy ? null : _storagePage,
-                      icon: const Icon(Icons.folder_outlined),
-                      label: const Text('Хранилище и работа ПК'),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  if (storageLoaded) ...[
-                    Text(
-                      'Зарезервировано ${_size(_server!.reservedBytes)} из ${_size(_storage.value.limits.quotaBytes)}',
-                    ),
-                    Text(
-                      _server!.acceptingNew
-                          ? 'Новые задания разрешены'
-                          : 'Новые задания на паузе · текущие продолжаются',
-                    ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton(
-                        onPressed: _busy ? null : _toggleNewJobs,
-                        child: Text(
-                          _server!.acceptingNew
-                              ? 'Приостановить новые задания'
-                              : 'Разрешить новые задания',
+                    if (_busy) ...[
+                      const SizedBox(height: 12),
+                      const LinearProgressIndicator(
+                        semanticsLabel: 'Меняем состояние приёма',
+                      ),
+                    ],
+                    if (_message case final message?) ...[
+                      const SizedBox(height: 12),
+                      Semantics(liveRegion: true, child: Text(message)),
+                    ],
+                    const SizedBox(height: 18),
+                    if (_section == 3) ...[
+                      Text(
+                        'Хранилище ПК',
+                        style: theme.textTheme.headlineSmall,
+                      ),
+                      const SizedBox(height: 8),
+                      SelectableText(_storage.value.root),
+                      if (_storage.needsSetup)
+                        const Text(
+                          'Перед включением приёма выберите рабочую папку.',
+                        ),
+                      if (_storage.error != null)
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(_storage.error!),
+                        ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: _busy || _storage.busy
+                              ? null
+                              : _storagePage,
+                          icon: const Icon(Icons.folder_outlined),
+                          label: const Text('Хранилище и работа ПК'),
                         ),
                       ),
-                    ),
-                  ] else
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton(
-                        onPressed: _busy ? null : _loadStorage,
-                        child: const Text('Открыть хранилище'),
+                      const SizedBox(height: 12),
+                      if (storageLoaded) ...[
+                        Text(
+                          _storage.value.limits.quotaBytes == 0
+                              ? 'Зарезервировано ${_size(_server!.reservedBytes)}. Квота не задана.'
+                              : 'Зарезервировано ${_size(_server!.reservedBytes)} из ${_size(_storage.value.limits.quotaBytes)}',
+                        ),
+                        Text(
+                          _server!.acceptingNew
+                              ? 'Новые задания разрешены'
+                              : 'Новые задания на паузе · текущие продолжаются',
+                        ),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: OutlinedButton(
+                            onPressed: _busy ? null : _toggleNewJobs,
+                            child: Text(
+                              _server!.acceptingNew
+                                  ? 'Приостановить новые задания'
+                                  : 'Разрешить новые задания',
+                            ),
+                          ),
+                        ),
+                      ] else
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: OutlinedButton(
+                            onPressed: _busy ? null : _loadStorage,
+                            child: const Text('Открыть хранилище'),
+                          ),
+                        ),
+                      const SizedBox(height: 18),
+                    ],
+                    if (_section == 1) ...[
+                      Text('Задания', style: theme.textTheme.headlineSmall),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: _busy ? null : _history,
+                          icon: const Icon(Icons.history),
+                          label: const Text('История'),
+                        ),
                       ),
-                    ),
-                  const SizedBox(height: 18),
-                  Text('Задания', style: theme.textTheme.headlineSmall),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: _busy ? null : _history,
-                      icon: const Icon(Icons.history),
-                      label: const Text('История'),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  if (jobs.isEmpty) const Text('Пока нет заданий'),
-                  for (final job in jobs)
-                    _JobRow(
-                      job,
-                      onCancel: _busy ? null : () => _cancelJob(job),
-                      onClear: _busy || job['returning'] == true
-                          ? null
-                          : () => _clearResult(job),
-                    ),
-                ],
+                      const SizedBox(height: 12),
+                      if (jobs.isEmpty) const Text('Пока нет заданий'),
+                      LayoutBuilder(
+                        builder: (context, bounds) {
+                          final columns =
+                              bounds.maxWidth >= 900 &&
+                                  MediaQuery.textScalerOf(context).scale(14) <=
+                                      20
+                              ? 3
+                              : bounds.maxWidth >= 650
+                              ? 2
+                              : 1;
+                          final width =
+                              (bounds.maxWidth - 12 * (columns - 1)) / columns;
+                          return Wrap(
+                            spacing: 12,
+                            runSpacing: 12,
+                            children: [
+                              for (final job in jobs)
+                                SizedBox(
+                                  width: width,
+                                  child: _JobRow(
+                                    job,
+                                    thumbnails: _thumbnails,
+                                    onPreview: _busy
+                                        ? null
+                                        : () => _previewJob(job),
+                                    onCancel: _busy
+                                        ? null
+                                        : () => _cancelJob(job),
+                                    onClear: _busy || job['returning'] == true
+                                        ? null
+                                        : () => _clearResult(job),
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -624,10 +778,18 @@ Future<bool?> confirmCompanionExit(BuildContext context) => showDialog<bool>(
 );
 
 class _JobRow extends StatelessWidget {
-  const _JobRow(this.job, {this.onClear, this.onCancel});
+  const _JobRow(
+    this.job, {
+    this.onClear,
+    this.onCancel,
+    this.onPreview,
+    this.thumbnails,
+  });
   final Json job;
   final VoidCallback? onClear;
   final VoidCallback? onCancel;
+  final VoidCallback? onPreview;
+  final SelectionThumbnails? thumbnails;
 
   @override
   Widget build(BuildContext context) {
@@ -641,6 +803,7 @@ class _JobRow extends StatelessWidget {
       'storage_wait' => switch (job['error']) {
         'no_space' => 'На ПК мало места · вход сохранён',
         'resource_limit' => 'Не хватило ресурсов кодера · вход сохранён',
+        'worker_stalled' => 'Нет прогресса кодирования · нужна сверка',
         _ => 'Хранилище ПК недоступно · нужна сверка',
       },
       'ready' when cleared => 'Возврат с ПК прекращён',
@@ -663,20 +826,78 @@ class _JobRow extends StatelessWidget {
     final input = _size(job['bytes'] as int);
     final cancellable = CompanionServer.canCancelJob(job);
     return Card(
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ListTile(
-            leading: Icon(video ? Icons.movie_outlined : Icons.image_outlined),
-            title: Text(
-              '${video ? 'Видео' : 'Фото'} · ${(job['id'] as String).substring(0, 8)}',
+          if (thumbnails != null &&
+              job['sha256'] is String &&
+              !const ['awaiting_input', 'receiving'].contains(job['state']))
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: GestureDetector(
+                onLongPress: onPreview,
+                child: SelectionThumbnailView(
+                  large: true,
+                  original: false,
+                  store: thumbnails!,
+                  id: job['id'] as String,
+                  digest: job['sha256'] as String,
+                  mime: job['mime'] as String?,
+                  name: job['displayName'] is String
+                      ? job['displayName'] as String
+                      : 'Файл ${(job['id'] as String).substring(0, 8)}',
+                ),
+              ),
             ),
-            subtitle: Text(state),
-            trailing: Text(
-              result == null ? input : '$input\n${_size(result)}',
-              textAlign: TextAlign.end,
+          ListTile(
+            title: Text(
+              input,
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(video ? 'Видео · MP4' : 'Фото · JPEG'),
+                Text(
+                  job['sourceModified'] is int
+                      ? _modified(job['sourceModified'] as int)
+                      : 'Дата неизвестна',
+                ),
+                Text(
+                  job['displayName'] is String &&
+                          (job['displayName'] as String).isNotEmpty
+                      ? job['displayName'] as String
+                      : 'Файл ${(job['id'] as String).substring(0, 8)}',
+                ),
+                const SizedBox(height: 8),
+                Text(state),
+                if (result != null) Text('Копия: ${_size(result)}'),
+              ],
             ),
           ),
+          if (!const ['awaiting_input', 'receiving'].contains(job['state']))
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: TextButton.icon(
+                onPressed: onPreview,
+                icon: const Icon(Icons.open_in_new),
+                label: const Text('Просмотр файла'),
+              ),
+            ),
+          if (companionRecoveryHint(
+                job['state'] as String?,
+                job['error'] as String?,
+              )
+              case final hint?)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Text(hint),
+            ),
           if (cancellable ||
               (retained > 0 &&
                   (job['state'] == 'ready' || job['state'] == 'delivered')))

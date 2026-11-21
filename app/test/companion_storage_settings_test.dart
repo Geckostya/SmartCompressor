@@ -170,7 +170,7 @@ void main() {
         isFalse,
       );
       expect(store.value.keepAwake, isFalse);
-      expect(store.value.limits.quotaBytes, 1024 * mebibyte);
+      expect(store.value.limits.quotaBytes, 0);
       obstacle.deleteSync();
       backup.renameSync(file.path);
       expect(

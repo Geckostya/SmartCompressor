@@ -35,9 +35,12 @@ internal class ForegroundWorkService : Service() {
             startForeground(NOTIFICATION, notification(), types)
             work.promoted = true
             work.ready.complete(true)
+            work.updateReady?.complete(true)
         } catch (_: RuntimeException) {
             current = null
             work.ready.complete(false)
+            work.updateReady?.complete(false)
+            if (work.promoted) work.interrupted("background_stopped")
             stopSelf(startId)
         }
         return START_NOT_STICKY
@@ -87,16 +90,38 @@ internal class ForegroundWorkService : Service() {
     }
 
     // Service lifecycle, Flutter channel calls and interruption callbacks all run on the main thread.
-    class Work(val local: Boolean, val remote: Boolean, val interrupted: (String) -> Unit) {
+    class Work(var local: Boolean, var remote: Boolean, val interrupted: (String) -> Unit) {
         val token = SystemClock.elapsedRealtimeNanos()
         val ready = CompletableDeferred<Boolean>()
         var promoted = false
+        var updateReady: CompletableDeferred<Boolean>? = null
     }
 
     companion object {
         private const val CHANNEL = "file_processing"
         private const val NOTIFICATION = 440
         private var current: Work? = null
+
+        fun extend(context: Context, work: Work, local: Boolean, remote: Boolean): CompletableDeferred<Boolean> {
+            if (current !== work) return CompletableDeferred(false)
+            if ((!local || work.local) && (!remote || work.remote)) {
+                return work.updateReady?.takeUnless { it.isCompleted } ?: CompletableDeferred(work.promoted)
+            }
+            val previousLocal = work.local
+            val previousRemote = work.remote
+            work.local = work.local || local
+            work.remote = work.remote || remote
+            val result = work.updateReady?.takeUnless { it.isCompleted } ?: CompletableDeferred<Boolean>()
+            work.updateReady = result
+            try {
+                context.startService(Intent(context, ForegroundWorkService::class.java).putExtra("work", work.token))
+            } catch (_: RuntimeException) {
+                work.local = previousLocal; work.remote = previousRemote
+                work.promoted = false // MainActivity cancels safely if it leaves the foreground.
+                result.complete(false)
+            }
+            return result
+        }
 
         fun begin(context: Context, work: Work) {
             if (current != null) {
@@ -118,6 +143,7 @@ internal class ForegroundWorkService : Service() {
             if (current !== work) return
             current = null
             work.ready.complete(false)
+            work.updateReady?.complete(false)
             context.stopService(Intent(context, ForegroundWorkService::class.java))
         }
     }

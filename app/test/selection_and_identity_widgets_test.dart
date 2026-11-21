@@ -40,6 +40,15 @@ void main() {
       await tester.tap(
         find.byTooltip('Миниатюра недоступна. Повторить для Фото.jpg'),
       );
+      for (var i = 0; i < 10 && find.byType(Image).evaluate().isEmpty; i++) {
+        await tester.pump();
+      }
+      // Image codecs finish outside the widget-test clock. Await the actual
+      // decoder before settling the visible loading indicator.
+      final image = tester.widget<Image>(find.byType(Image));
+      await tester.runAsync(
+        () => precacheImage(image.image, tester.element(find.byType(Image))),
+      );
       await tester.pumpAndSettle();
       expect(find.byType(Image), findsOneWidget);
       expect(tester.takeException(), isNull);

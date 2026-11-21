@@ -183,7 +183,7 @@ void main() {
       await tester.tap(find.text('Review'));
       await tester.pumpAndSettle();
       final warning = find.textContaining(
-        'У MP4 и H.264 разные параметры цвета.',
+        'У MP4 и видеопотока разные параметры цвета.',
       );
       expect(warning, findsOneWidget);
       await tester.ensureVisible(warning);

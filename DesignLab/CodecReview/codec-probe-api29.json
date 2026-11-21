@@ -1,0 +1,174 @@
+{
+  "api": 29,
+  "model": "Android SDK built for x86_64",
+  "fingerprint": "google/sdk_gphone_x86_64/generic_x86_64:10/QSR1.211112.011/13135432:userdebug/dev-keys",
+  "encoders": [
+    {
+      "name": "OMX.google.h264.encoder",
+      "regular": true,
+      "softwareOnly": false,
+      "hardwareAccelerated": false,
+      "widths": "[16, 1920]",
+      "heights": "[16, 1088]",
+      "widthAlignment": 2,
+      "heightAlignment": 2,
+      "surfaceInput": true,
+      "attempts": [
+        {
+          "width": 1280,
+          "height": 720,
+          "sizeSupported": true,
+          "sizeAnd24fpsSupported": true,
+          "configure": "success",
+          "start": "success"
+        },
+        {
+          "width": 1920,
+          "height": 1080,
+          "sizeSupported": true,
+          "sizeAnd24fpsSupported": true,
+          "configure": "success",
+          "start": "success"
+        },
+        {
+          "width": 3840,
+          "height": 1714,
+          "sizeSupported": false,
+          "sizeAnd24fpsSupported": false,
+          "configure": "success",
+          "start": "success"
+        },
+        {
+          "width": 3840,
+          "height": 2160,
+          "sizeSupported": false,
+          "sizeAnd24fpsSupported": false,
+          "configure": "success",
+          "start": "success"
+        }
+      ]
+    }
+  ],
+  "decoders": [
+    {
+      "name": "OMX.google.aac.decoder",
+      "types": [
+        "audio/mp4a-latm"
+      ]
+    },
+    {
+      "name": "OMX.google.amrnb.decoder",
+      "types": [
+        "audio/3gpp"
+      ]
+    },
+    {
+      "name": "OMX.google.amrwb.decoder",
+      "types": [
+        "audio/amr-wb"
+      ]
+    },
+    {
+      "name": "OMX.google.flac.decoder",
+      "types": [
+        "audio/flac"
+      ]
+    },
+    {
+      "name": "OMX.google.g711.alaw.decoder",
+      "types": [
+        "audio/g711-alaw"
+      ]
+    },
+    {
+      "name": "OMX.google.g711.mlaw.decoder",
+      "types": [
+        "audio/g711-mlaw"
+      ]
+    },
+    {
+      "name": "OMX.google.gsm.decoder",
+      "types": [
+        "audio/gsm"
+      ]
+    },
+    {
+      "name": "OMX.google.mp3.decoder",
+      "types": [
+        "audio/mpeg"
+      ]
+    },
+    {
+      "name": "OMX.google.opus.decoder",
+      "types": [
+        "audio/opus"
+      ]
+    },
+    {
+      "name": "OMX.google.raw.decoder",
+      "types": [
+        "audio/raw"
+      ]
+    },
+    {
+      "name": "OMX.google.vorbis.decoder",
+      "types": [
+        "audio/vorbis"
+      ]
+    },
+    {
+      "name": "OMX.android.goldfish.h264.decoder",
+      "types": [
+        "video/avc"
+      ]
+    },
+    {
+      "name": "OMX.android.goldfish.vp8.decoder",
+      "types": [
+        "video/x-vnd.on2.vp8"
+      ]
+    },
+    {
+      "name": "OMX.android.goldfish.vp9.decoder",
+      "types": [
+        "video/x-vnd.on2.vp9"
+      ]
+    },
+    {
+      "name": "OMX.google.h264.decoder",
+      "types": [
+        "video/avc"
+      ]
+    },
+    {
+      "name": "OMX.google.h263.decoder",
+      "types": [
+        "video/3gpp"
+      ]
+    },
+    {
+      "name": "OMX.google.hevc.decoder",
+      "types": [
+        "video/hevc"
+      ]
+    },
+    {
+      "name": "OMX.google.mpeg4.decoder",
+      "types": [
+        "video/mp4v-es"
+      ]
+    },
+    {
+      "name": "OMX.google.vp8.decoder",
+      "types": [
+        "video/x-vnd.on2.vp8"
+      ]
+    },
+    {
+      "name": "OMX.google.vp9.decoder",
+      "types": [
+        "video/x-vnd.on2.vp9"
+      ]
+    }
+  ]
+}

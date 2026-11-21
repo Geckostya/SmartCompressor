@@ -3,16 +3,23 @@ package com.example.smart_compressor.media.codec
 
 import android.content.Context
 import android.media.MediaCodecInfo
+import android.view.Surface
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.media3.common.ColorInfo
+import androidx.media3.common.Format
+import androidx.media3.common.util.Clock
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.effect.Presentation
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.DefaultDecoderFactory
+import androidx.media3.transformer.DefaultAssetLoaderFactory
+import androidx.media3.transformer.Codec
 import androidx.media3.transformer.DefaultMuxer
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
@@ -49,6 +56,7 @@ class CompressionEngine(
     private var activeId: String? = null
     private var cancelledId: String? = null
     private var pollRunnable: Runnable? = null
+    private var lastVideoDecoder: String? = null
 
     /**
      * The suspended `runTransformer` call for the active job.
@@ -71,6 +79,17 @@ class CompressionEngine(
     private var preCancelledId: String? = null
 
     // ---- estimate ----------------------------------------------------------
+
+    /** Exact configured VIDEO targets, not measured output or container bitrate. */
+    fun plannedVideoBitrates(path: String): Map<String, Int> {
+        val info = MediaProbe.videoInfo(path)
+        fun bitrate(compact: Boolean): Int {
+            val config = CompressionConfig.fromMap(mapOf("codec" to "h264", "qualityPercent" to if (compact) 38 else 65))
+            val dimensions = SizeMath.targetDimensions(info["width"] as Int, info["height"] as Int, config)
+            return SizeMath.videoBitrateBps(config, info["durationMs"] as Long, info["bitrateKbps"] as Int, dimensions.second) / 1000
+        }
+        return mapOf("quality" to bitrate(false), "compact" to bitrate(true))
+    }
 
     fun estimate(path: String, config: CompressionConfig): Map<String, Any?> {
         val info = MediaProbe.videoInfo(path)
@@ -96,7 +115,11 @@ class CompressionEngine(
         outputDir: String? = null,
         outputName: String? = null,
         platformColor: ColorInfo? = null,
+        encoderColorStandard: Int? = null,
+        hdrMode: Int = Composition.HDR_MODE_KEEP_HDR,
+        preferSoftwareDecoder: Boolean = false,
         forceSoftware: Boolean = false,
+        preserveSourcePixels: Boolean = false,
     ): Map<String, Any?> {
         if (preCancelledId == id) {
             preCancelledId = null
@@ -120,12 +143,15 @@ class CompressionEngine(
         var actualFrameRate: Double? = null
         var actualHasAudio: Boolean? = null
         var outDurationMs = durationMs
+        var videoEncoderName: String? = null
+        lastVideoDecoder = null
         try {
             val export = runTransformer(
                 id, buildEditedItem(path, config, srcW, srcH, tw, th), outFile, videoMime,
-                encoderSettings(config, videoMime, videoBps), platformColor, forceSoftware,
+                encoderSettings(config, videoMime, videoBps), platformColor, encoderColorStandard, hdrMode, preferSoftwareDecoder, forceSoftware, preserveSourcePixels,
             )
             if (export.durationMs > 0) outDurationMs = export.durationMs
+            videoEncoderName = export.videoEncoderName
             if (export.videoFrameCount > 0 && export.durationMs > 0) {
                 actualFrameRate = export.videoFrameCount * 1000.0 / export.durationMs
             }
@@ -154,6 +180,12 @@ class CompressionEngine(
         )
         if (skipped) outFile.delete()
         return mapOf(
+            "videoEncoder" to videoEncoderName,
+            "videoDecoder" to lastVideoDecoder,
+            "encoderHardwareAccelerated" to videoEncoderName?.let { name ->
+                android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos
+                    .firstOrNull { it.name == name }?.let { codec -> EncoderUtil.isHardwareAccelerated(codec, videoMime) }
+            },
             "id" to id,
             "outputPath" to if (skipped) path else outFile.absolutePath,
             "originalSizeBytes" to originalSize,
@@ -246,7 +278,11 @@ class CompressionEngine(
         videoMime: String,
         videoEncoderSettings: VideoEncoderSettings,
         platformColor: ColorInfo?,
+        encoderColorStandard: Int?,
+        hdrMode: Int,
+        preferSoftwareDecoder: Boolean,
         forceSoftware: Boolean,
+        preserveSourcePixels: Boolean,
     ): ExportResult = suspendCancellableCoroutine { cont ->
         val encoderBuilder = DefaultEncoderFactory.Builder(context)
             .setRequestedVideoEncoderSettings(videoEncoderSettings)
@@ -259,21 +295,74 @@ class CompressionEngine(
             })
         }
         val encoderFactory = encoderBuilder.build()
+        val decoderBuilder = DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true)
+        if (preferSoftwareDecoder) {
+            decoderBuilder.setMediaCodecSelector(MediaCodecSelector { mime, secure, tunneled ->
+                val candidates = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneled)
+                if (MimeTypes.isVideo(mime)) candidates.sortedByDescending {
+                    it.name.startsWith("c2.android.") || it.name.startsWith("OMX.google.")
+                } else candidates
+            })
+        }
+        val decoderDelegate = decoderBuilder.build()
+        val decoderFactory = object : Codec.DecoderFactory by decoderDelegate {
+            override fun createForVideoDecoding(
+                format: Format, surface: Surface, requestSdrToneMapping: Boolean,
+            ): Codec {
+                try {
+                    if (hdrMode == Composition.HDR_MODE_KEEP_HDR) {
+                        SdrInputPolicy.check(format.colorInfo?.colorSpace, format.colorInfo?.colorTransfer, requestSdrToneMapping)
+                    } else if (!ColorInfo.isTransferHdr(format.colorInfo)) {
+                        throw HdrInputRequiresChoice()
+                    }
+                } catch (blocked: HdrInputRequiresChoice) {
+                    throw ExportException.createForCodec(
+                        blocked, ExportException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                        ExportException.CodecInfo(format.sampleMimeType ?: "video", true, true, null),
+                    )
+                }
+                val decoder = decoderDelegate.createForVideoDecoding(format, surface, requestSdrToneMapping)
+                lastVideoDecoder = decoder.name
+                // Bound the producer to a single unconsumed Surface frame.
+                // Some platform surfaces coalesce early frames even when the
+                // decoder requests allow-frame-drop=0. Backpressure preserves
+                // every frame instead of relaxing output validation.
+                return object : Codec by decoder {
+                    private var reportedGeometry = false
+                    override fun getOutputFormat(): Format? = decoder.outputFormat?.also {
+                        if (!reportedGeometry) {
+                            reportedGeometry = true
+                            Log.d(TAG, "Decoder geometry ${decoder.name}: requested=${format.width}x${format.height} output=${it.width}x${it.height} pixelAspect=${it.pixelWidthHeightRatio}")
+                        }
+                    }
+                    override fun getMaxPendingFrameCount(): Int = 1
+                }
+            }
+        }
 
         val builder = Transformer.Builder(context)
-        if (platformColor != null) {
-            builder.setVideoFrameProcessorFactory(platformColorFrameProcessor(platformColor))
+        if (platformColor != null || preserveSourcePixels) {
+            builder.setVideoFrameProcessorFactory(platformColorFrameProcessor(platformColor, preserveSourcePixels))
         }
         val transformer = builder
             .setVideoMimeType(videoMime)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
-            .setEncoderFactory(if (platformColor == null) encoderFactory else platformColorEncoder(encoderFactory, platformColor))
+            .setAssetLoaderFactory(DefaultAssetLoaderFactory(context, decoderFactory, Clock.DEFAULT))
+            .setEncoderFactory(if (platformColor == null) encoderFactory else platformColorEncoder(encoderFactory, encoderColorStandard?.let {
+                // MediaFormatUtil forwards this to the Android encoder's
+                // KEY_COLOR_STANDARD. The GL colorspace remains Media3 BT.601.
+                platformColor.buildUpon().setColorSpace(it).build()
+            } ?: platformColor))
             // Use the default muxer factory. Its `long` overload is NOT a timeout:
             // in Media3 1.4.x that parameter is `videoDurationMs`, so passing a
             // "generous timeout" told the muxer the video was that many ms long
             // and truncated every longer input to it. The no-arg constructor
             // passes C.TIME_UNSET, i.e. "use the real duration".
             .setMuxerFactory(DefaultMuxer.Factory())
+            // Cold software decoding / seeking large local MP4s can take more
+            // than Media3's default ten seconds before the first output sample.
+            // Keep a finite inactivity watchdog; cancellation polling is unchanged.
+            .setMaxDelayBetweenMuxerSamplesMs(60_000L)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, result: ExportResult) {
                     if (activeId != id || activeCont !== cont) return
@@ -286,6 +375,17 @@ class CompressionEngine(
                     original: TransformationRequest,
                     fallback: TransformationRequest,
                 ) {
+                    // KEEP_HDR is not a guarantee: Media3 can fall back to tone
+                    // mapping. This route has no consent for that conversion.
+                    if (activeId != id || activeCont !== cont) return
+                    if (hdrMode == Composition.HDR_MODE_KEEP_HDR && fallback.hdrMode != Composition.HDR_MODE_KEEP_HDR ||
+                        fallback.hdrMode == Composition.HDR_MODE_EXPERIMENTAL_FORCE_INTERPRET_HDR_AS_SDR
+                    ) {
+                        activeTransformer?.cancel()
+                        finishJob()
+                        if (cont.isActive) cont.resumeWithException(HdrInputRequiresChoice())
+                        return
+                    }
                     // Media3 silently downgraded what we asked for.
                     Log.w(TAG, "fallback applied: $original -> $fallback")
                 }
@@ -306,7 +406,14 @@ class CompressionEngine(
         activeId = id
         activeCont = cont
         try {
-            transformer.start(editedItem, outFile.absolutePath)
+            if (hdrMode != Composition.HDR_MODE_KEEP_HDR) {
+                val composition = Composition.Builder(androidx.media3.transformer.EditedMediaItemSequence(editedItem))
+                    .setHdrMode(hdrMode)
+                    .build()
+                transformer.start(composition, outFile.absolutePath)
+            } else {
+                transformer.start(editedItem, outFile.absolutePath)
+            }
         } catch (failure: Throwable) {
             finishJob()
             if (cont.isActive) cont.resumeWithException(failure)
@@ -339,6 +446,7 @@ class CompressionEngine(
                         mapOf(
                             "id" to id,
                             "progress" to fraction,
+                            "elapsedMsNative" to elapsedMs,
                             "estimatedRemainingMs" to
                                 if (fraction > 0.01) ((elapsedMs / fraction) - elapsedMs).toLong() else null,
                             "currentOutputBytes" to if (out.exists()) out.length() else null,
@@ -400,11 +508,9 @@ class CompressionEngine(
         return if (s != null && e != null) (e - s).coerceAtLeast(1) else fullDurationMs
     }
 
-    /** Requested codec → mime, falling back to H.264 when there's no HEVC encoder. */
-    private fun resolveVideoMime(codec: String): String {
-        val hasHevc = EncoderUtil.getSupportedEncoders(MimeTypes.VIDEO_H265).isNotEmpty()
-        return if (codec == "h265" && hasHevc) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264
-    }
+    /** The caller owns automatic fallback and verifies the actual output codec. */
+    private fun resolveVideoMime(codec: String): String =
+        if (codec == "h265") MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264
 
     private fun describe(e: ExportException): String = buildString {
         append("code=").append(e.errorCode)

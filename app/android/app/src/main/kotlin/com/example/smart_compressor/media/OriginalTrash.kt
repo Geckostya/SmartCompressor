@@ -1,10 +1,8 @@
 package com.example.smart_compressor.media
 
 import android.app.PendingIntent
-import android.content.ContentProviderOperation
 import android.content.ContentUris
 import android.content.Context
-import android.content.OperationApplicationException
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -22,6 +20,8 @@ internal class OriginalTrash(private val context: Context, private val media: Lo
         val sourceHash: String,
         val copy: Uri,
         val copyHash: String,
+        val copyOnly: Boolean = false,
+        val lossConfirmed: Boolean = false,
     ) {
         companion object {
             fun parse(row: Map<*, *>): Item = Item(
@@ -32,6 +32,8 @@ internal class OriginalTrash(private val context: Context, private val media: Lo
                 row["sourceHash"] as String,
                 Uri.parse(row["copy"] as String),
                 row["copyHash"] as String,
+                row["copyOnly"] == true,
+                row["lossConfirmed"] == true,
             )
         }
     }
@@ -53,42 +55,33 @@ internal class OriginalTrash(private val context: Context, private val media: Lo
     }
 
     fun request(items: List<Item>): PendingIntent =
-        MediaStore.createWriteRequest(resolver, items.map { it.target })
+        MediaStore.createTrashRequest(resolver, items.map { it.target }.distinct(), true)
 
     fun apply(item: Item): Map<String, Any?> = outcome(item) {
-        checkBeforePrompt(item)
         val source = row(item.target) ?: fail("source_unavailable")
-        val copy = row(item.copy) ?: fail("copy_unavailable")
-        if (source.pending || source.trashed) fail("source_changed")
-        checkCopy(item, copy)
-        if (!matches(item.target, item.sourceHash)) fail("source_changed")
-        if (row(item.target) != source || row(item.copy) != copy) fail("source_changed")
-
-        // A grant permits a write. The generation and row checks still have to
-        // hold when MediaStore actually performs the operation.
-        val guard = "${MediaColumns.GENERATION_MODIFIED} = ? AND ${MediaColumns.SIZE} = ? AND " +
-            "${MediaColumns.IS_PENDING} = 0 AND ${MediaColumns.IS_TRASHED} = 0"
-        try {
-            resolver.applyBatch(MediaStore.AUTHORITY, arrayListOf(
-                ContentProviderOperation.newAssertQuery(item.copy)
-                    .withSelection(guard, copy.unchanged()).withExpectedCount(1).build(),
-                ContentProviderOperation.newUpdate(item.target)
-                    .withSelection(guard, source.unchanged())
-                    .withValue(MediaColumns.IS_TRASHED, 1)
-                    .withExpectedCount(1).build(),
-            ))
-        } catch (_: OperationApplicationException) {
-            // A failed assertion does not prove what happened to the original.
-            return@outcome reconcile(item)
+        if (item.copyOnly) {
+            if (source.trashed && matches(item.target, item.sourceHash)) result(item, "trashed", source.expires)
+            else reconcile(item)
+        } else {
+            val copy = row(item.copy) ?: fail("copy_unavailable")
+            // createTrashRequest has already completed the operation when RESULT_OK
+            // arrives. Never perform a second write or bypass the system decision.
+            if (!source.trashed) return@outcome reconcile(item)
+            checkCopy(item, copy)
+            if (!matches(item.target, item.sourceHash) || row(item.copy) != copy) {
+                return@outcome result(item, "uncertain", source.expires)
+            }
+            item.operation?.let { media.recordTrashConfirmation(item.id, it, source.expires) }
+            result(item, "trashed", source.expires)
         }
-        val trashed = row(item.target)
-        if (trashed?.trashed != true) return@outcome result(item, "uncertain")
-        item.operation?.let { media.recordTrashConfirmation(item.id, it, trashed.expires) }
-        result(item, "trashed", trashed.expires)
     }
 
     fun reconcile(item: Item): Map<String, Any?> = outcome(item) {
         val target = if (validPrimary(item.target)) runCatching { row(item.target) }.getOrNull() else null
+        if (item.copyOnly) {
+            if (target == null || !matches(item.target, item.sourceHash)) return@outcome result(item, "uncertain")
+            return@outcome result(item, if (target.trashed) "trashed" else "kept", target.expires)
+        }
         val trashMatch = if (target?.trashed == true) {
             runCatching { media.matches(item.target, item.sourceHash) }.getOrNull()
         } else null
@@ -106,11 +99,21 @@ internal class OriginalTrash(private val context: Context, private val media: Lo
 
     private fun checkBeforePrompt(item: Item) {
         if (Build.VERSION.SDK_INT < 30) fail("trash_android_version")
+        if (item.copyOnly) {
+            if (!item.lossConfirmed || item.source != item.target || item.copy != item.target ||
+                item.copyHash != item.sourceHash || !validPrimary(item.target)) fail("unsupported_source")
+            val output = row(item.target) ?: fail("copy_unavailable")
+            if (output.trashed) fail("copy_trashed")
+            checkCopy(item, output)
+            return
+        }
         if (!validPrimary(item.target) || !validPrimary(item.copy) ||
-            item.target.lastPathSegment == item.copy.lastPathSegment) fail("unsupported_source")
+            item.target == item.copy) fail("unsupported_source")
         if (sourceUri(context, item.source, item.target.pathSegments[1]) != item.target) {
             fail("source_changed")
         }
+        val original = row(item.target) ?: fail("source_unavailable")
+        if (original.trashed) fail("source_trashed")
         checkCopy(item, row(item.copy))
         if (!matches(item.source, item.sourceHash)) fail("source_changed")
     }
@@ -138,7 +141,7 @@ internal class OriginalTrash(private val context: Context, private val media: Lo
                 )
             }
         } catch (_: SecurityException) {
-            null
+            fail("access")
         }
     }
 

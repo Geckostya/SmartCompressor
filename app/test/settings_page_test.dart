@@ -22,7 +22,10 @@ void main() {
   setUp(() async {
     root = await Directory.systemTemp.createTemp('sc-settings-screen-');
     ownedRoot = root.resolveSymbolicLinksSync();
-    stored = null;
+    stored = const AppPreferences(
+      keepPhotoMetadata: false,
+      keepVideoMetadata: false,
+    ).encode();
     writeError = false;
     infoUnavailable = false;
     calls = [];
@@ -79,13 +82,36 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
       await tester.pump();
+      if (finder.evaluate().isEmpty) {
+        await tester.drag(find.byType(Scrollable).last, const Offset(0, -100));
+        await tester.pump();
+      }
     }
     expect(finder, findsOneWidget);
     await tester.pumpAndSettle();
   }
 
+  Future<void> openOptions(WidgetTester tester) async {
+    final options = find.byKey(const PageStorageKey('compression-options'));
+    await waitFor(tester, options);
+    await tester.ensureVisible(options);
+    await tester.tap(options);
+    await tester.pumpAndSettle();
+  }
+
   Future<void> reach(WidgetTester tester, Finder finder) async {
-    await tester.scrollUntilVisible(finder, 250);
+    if (finder.evaluate().isEmpty) {
+      tester
+          .state<ScrollableState>(find.byType(Scrollable).last)
+          .position
+          .jumpTo(0);
+      await tester.pumpAndSettle();
+    }
+    await tester.scrollUntilVisible(
+      finder,
+      250,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.pumpAndSettle();
     await tester.ensureVisible(finder);
     await tester.pumpAndSettle();
@@ -124,6 +150,7 @@ void main() {
           home: const LocalWorkspace(),
         );
         await tester.pumpWidget(app());
+        await openOptions(tester);
         await waitFor(tester, find.byKey(const Key('photo-metadata-options')));
         await tester.tap(find.byKey(const Key('open-settings')));
         await tester.pumpAndSettle();
@@ -142,7 +169,11 @@ void main() {
         expect(AppPreferences.decode(stored!).photoCompact, isTrue);
         expect(AppPreferences.decode(stored!).videoCompact, isTrue);
         final photoQuality = find.byKey(const Key('photo-profile-quality'));
-        await tester.scrollUntilVisible(photoQuality, -250);
+        await tester.scrollUntilVisible(
+          photoQuality,
+          -250,
+          scrollable: find.byType(Scrollable).last,
+        );
         await tester.pumpAndSettle();
         await tester.tap(photoQuality);
         await tester.pumpAndSettle();
@@ -175,24 +206,25 @@ void main() {
         expect(calls, contains('configureNotifications'));
 
         await reach(tester, find.text('Версия 2.3.4 (17) · Android API 37'));
-        expect(find.textContaining('без оплаты и подписки'), findsOneWidget);
+        expect(find.text('История и диагностика'), findsOneWidget);
         expect(tester.takeException(), isNull);
         if (variant.name == 'phone') {
           infoUnavailable = true;
-          await reach(tester, find.text('Обновить сведения'));
-          await tester.tap(find.text('Обновить сведения'));
+          await reach(tester, find.text('Обновить свободное место'));
+          await tester.tap(find.text('Обновить свободное место'));
           await tester.pumpAndSettle();
+          await reach(
+            tester,
+            find.text('Версия установленного приложения неизвестна'),
+          );
           expect(
             find.text('Версия установленного приложения неизвестна'),
             findsOneWidget,
           );
-          await tester.scrollUntilVisible(
-            find.text('Разрешение уведомлений: неизвестно'),
-            -250,
-          );
+          await reach(tester, find.text('Уведомления о прогрессе: неизвестно'));
           await tester.pumpAndSettle();
           expect(
-            find.text('Разрешение уведомлений: неизвестно'),
+            find.text('Уведомления о прогрессе: неизвестно'),
             findsOneWidget,
           );
         }
@@ -202,6 +234,7 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
         await tester.pumpWidget(app());
+        await openOptions(tester);
         await waitFor(tester, find.byKey(const Key('photo-metadata-options')));
         await reach(tester, find.byType(SwitchListTile));
         expect(
@@ -235,6 +268,7 @@ void main() {
         home: const LocalWorkspace(),
       ),
     );
+    await openOptions(tester);
     await waitFor(tester, find.byKey(const Key('photo-metadata-options')));
     await reach(tester, find.byKey(const Key('start-local')));
     expect(
@@ -245,7 +279,7 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('open-settings')));
     await tester.pumpAndSettle();
-    final reset = find.text('Сбросить профиль по умолчанию');
+    final reset = find.text('Сбросить настройки сжатия');
     await reach(tester, reset);
     await tester.tap(reset);
     await tester.pumpAndSettle();
@@ -254,7 +288,7 @@ void main() {
     expect(stored, '{"schema":9}');
     await tester.tap(reset);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Сбросить профиль'));
+    await tester.tap(find.text('Сбросить настройки'));
     await tester.pumpAndSettle();
     expect(AppPreferences.decode(stored!).photoCompact, isFalse);
     await tester.pageBack();

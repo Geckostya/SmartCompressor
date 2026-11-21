@@ -21,9 +21,11 @@ import androidx.core.content.FileProvider
 import androidx.media3.common.C
 import androidx.media3.common.ColorInfo
 import androidx.media3.transformer.EncoderUtil
+import androidx.media3.transformer.Composition
 import androidx.media3.transformer.ExportException
 import com.example.smart_compressor.media.codec.CompressionConfig
 import com.example.smart_compressor.media.codec.CompressionEngine
+import com.example.smart_compressor.media.codec.HdrInputRequiresChoice
 import com.example.smart_compressor.media.codec.ImageConfig
 import com.example.smart_compressor.media.codec.ImageEngine
 import kotlinx.coroutines.Dispatchers
@@ -43,7 +45,7 @@ private const val PHOTO_PREVIEW_EDGE = 768
 
 internal class LocalMedia(
     private val context: Context,
-    progress: (Map<String, Any?>) -> Unit,
+    private val progress: (Map<String, Any?>) -> Unit,
 ) {
     private val resolver: ContentResolver get() = context.contentResolver
     private val publicationLock = Any()
@@ -51,6 +53,116 @@ internal class LocalMedia(
     private val image = ImageEngine(context)
     private val video = CompressionEngine(context, progress)
     val root = File(context.filesDir, "smartcompressor")
+    private val sources = SourceAccess(context, root)
+    private fun originalMetadataAccess(uri: Uri): Boolean = Build.VERSION.SDK_INT < 29 ||
+        uri.authority == "${context.packageName}.media" ||
+        context.checkSelfPermission(android.Manifest.permission.ACCESS_MEDIA_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private fun sourceFile(id: String): File {
+        val copied = File(folder(id), "original")
+        return if (copied.isFile) copied else if (sources.hasRecipe(id)) sources.file(id)
+        else throw unavailableSource()
+    }
+
+    private fun sourceFileIfPresent(id: String): File? = try {
+        sourceFile(id)
+    } catch (failure: MediaProblem) {
+        if (failure.code != "source_missing") throw failure
+        null
+    } catch (_: java.io.FileNotFoundException) {
+        null
+    }
+
+    fun closeSources() = sources.close()
+    fun closeSource(id: String) = sources.close(id)
+    fun sourceKeys(id: String): Set<String> = if (sources.hasRecipe(id)) sources.keys(id)
+        else File(folder(id), "original-source").takeIf { it.isFile }?.readText()
+            ?.let { setOf("uri:$it") }.orEmpty()
+    fun uriKeys(uri: Uri): Set<String> {
+        val stamp = runCatching { resolver.openFileDescriptor(uri, "r")?.use { SourceStamp.read(it) } }.getOrNull()
+        return setOf("uri:$uri") + stamp?.let { setOf("file:${it.key}") }.orEmpty()
+    }
+
+    /** Selection is metadata-only. No whole-file copy, SHA or sample walks. */
+    fun prepareMetadata(id: String, uri: Uri): Map<String, Any?> {
+        val timings = MediaTimings()
+        val owned = File(folder(id), "original")
+        if (owned.isFile) {
+            // A crash may have committed an explicitly requested snapshot before
+            // its Dart journal update. Review that snapshot, not a newer URI.
+            val details = timings.measure("metadata") { MediaValidation.inspect(owned, decodeSamples = false, metadataOnly = true) }
+            val plan = if (details.mime == "video/mp4") timings.measure("metadata") { video.plannedVideoBitrates(owned.path) } else null
+            return details.describe() + mapOf("bytes" to owned.length(), "usesWorkingCopy" to true,
+                "sourcePreviewUri" to FileProvider.getUriForFile(context, "${context.packageName}.media", owned).toString(),
+                "requiresWorkingCopy" to false, "plannedVideoKbps" to plan, "timings" to timings.report())
+        }
+        val selected = timings.measure("metadata") { selection(uri) }
+        return try {
+            sources.probe(uri) { probe ->
+                val details = timings.measure("metadata") {
+                    MediaValidation.inspect(probe.file, decodeSamples = false, metadataOnly = true)
+                }
+                val planned = if (details.mime == "video/mp4") timings.measure("metadata") {
+                    video.plannedVideoBitrates(probe.file.path)
+                } else null
+                sources.record(id, uri, probe.stamp?.signature, probe.direct)
+                details.describe() + mapOf(
+                    "bytes" to probe.stamp?.bytes, "sourceKey" to probe.stamp?.key,
+                    "sourceRevision" to probe.stamp?.signature, "requiresWorkingCopy" to false,
+                    "plannedVideoKbps" to planned, "timings" to timings.report(),
+                )
+            }
+        } catch (failure: MediaProblem) {
+            if (failure.code != "working_copy_required") throw failure
+            sources.record(id, uri, null, false)
+            selected + mapOf("requiresWorkingCopy" to true, "timings" to timings.report())
+        }
+    }
+
+    /** Invoked only after launch consent, or an explicit per-file copy action. */
+    fun prepareUse(id: String, copy: Boolean, preserveMetadata: Boolean = false, cancelled: () -> Boolean): Map<String, Any?> {
+        if (preserveMetadata && sources.hasRecipe(id) && !originalMetadataAccess(sources.uri(id))) {
+            throw MediaProblem("metadata_access", "Android может скрывать геометку. Разрешите доступ к местоположению медиа или явно выключите сохранение даты и GPS для этого типа файлов.")
+        }
+        val timings = MediaTimings()
+        if (copy && sources.hasRecipe(id) && !File(folder(id), "original").isFile) {
+            // Validate the selected descriptor revision before starting a copy.
+            // Non-seekable sources have a separate explicit-copy review path.
+            runCatching { sources.check(id) }.getOrElse {
+                if (it !is MediaProblem || it.code != "working_copy_required") throw it
+            }
+            val direct = runCatching { sources.file(id) }.isSuccess
+            val result = stage(id, sources.uri(id), null, makeThumbnail = false, cancelled = cancelled)
+            if (direct) try { sources.check(id) } catch (failure: Throwable) {
+                File(folder(id), "original").delete()
+                File(folder(id), "original-source").delete()
+                throw failure
+            }
+            sources.close(id)
+            return result + mapOf("sourceMode" to "copy", "usesWorkingCopy" to true,
+                "sourcePreviewUri" to FileProvider.getUriForFile(context, "${context.packageName}.media", File(folder(id), "original")).toString())
+        }
+        val input = sourceFile(id)
+        val hash = timings.measure("sha") { input.digest(cancelled) }
+        val details = timings.measure("validation") {
+            MediaValidation.inspect(input, decodeSamples = false, countFrames = true,
+                checkAudioTiming = true, timings = timings)
+        }
+        if (sources.hasRecipe(id) && !File(folder(id), "original").isFile) sources.check(id)
+        if (cancelled()) throw MediaProblem("cancelled", "Операция отменена")
+        return details.describe() + mapOf(
+            "bytes" to input.length(), "sha256" to hash,
+            "sourceMode" to if (File(folder(id), "original").isFile) "copy" else "direct",
+            "usesWorkingCopy" to File(folder(id), "original").isFile,
+            "sourcePreviewUri" to File(folder(id), "original").takeIf { it.isFile }?.let {
+                FileProvider.getUriForFile(context, "${context.packageName}.media", it).toString()
+            },
+            "trashSource" to if (sources.hasRecipe(id)) OriginalTrash.sourceUri(context, sources.uri(id),
+                if (details.mime == "image/jpeg") "images" else "video")?.toString()
+                else File(folder(id), "original-source").takeIf { it.isFile }?.readText(),
+            "timings" to timings.report(),
+        )
+    }
 
     fun selection(uri: Uri): Map<String, Any?> {
         val values = resolver.query(
@@ -61,26 +173,33 @@ internal class LocalMedia(
         }
         return mapOf(
             "uri" to uri.toString(), "name" to (values?.first ?: "Медиафайл"),
-            "bytes" to values?.second, "mime" to resolver.getType(uri),
+            "bytes" to values?.second, "mime" to jobMime(resolver.getType(uri)),
+            "modified" to runCatching {
+                resolver.query(uri, arrayOf(MediaStore.MediaColumns.DATE_MODIFIED), null, null, null)?.use {
+                    if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+                }
+            }.getOrNull(),
         )
     }
 
-    fun stage(id: String, uri: Uri, expectedDigest: String?, cancelled: () -> Boolean): Map<String, Any?> {
+    fun stage(id: String, uri: Uri, expectedDigest: String?, makeThumbnail: Boolean = true, cancelled: () -> Boolean): Map<String, Any?> {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT)
+        val timings = MediaTimings()
         val folder = folder(id)
         val input = File(folder, "original")
         val partial = File(folder, "original.partial")
         val sourceRecord = File(folder, "original-source")
         if (expectedDigest == null && input.isFile) {
-            val details = MediaValidation.inspect(input, report = true)
-            val digest = input.digest()
-            thumbnails.prepare(folder, digest, details)
+            val details = timings.measure("validation") { MediaValidation.inspect(input, report = makeThumbnail, timings = timings) }
+            val digest = timings.measure("sha") { input.digest() }
+            if (makeThumbnail) timings.measure("thumbnail") { thumbnails.prepare(folder, digest, details) }
             return details.describe() + mapOf(
                 "bytes" to input.length(), "sha256" to digest,
                 "trashSource" to sourceRecord.takeIf { it.isFile }?.readText(),
+                "timings" to timings.report(),
             )
         }
-        val selection = readSource { selection(uri) }
+        val selection = timings.measure("metadata") { readSource { selection(uri) } }
         val kind = when (selection["mime"]) {
             "image/jpeg" -> "images"
             "video/mp4" -> "video"
@@ -88,24 +207,24 @@ internal class LocalMedia(
         }
         val trashSource = if (expectedDigest == null) OriginalTrash.sourceUri(context, uri, kind) else null
         val knownBytes = selection["bytes"] as? Long
-        if (knownBytes != null && knownBytes > MediaValidation.MAX_BYTES) {
-            throw MediaProblem("file_limit", "Файл больше 256 МиБ")
-        }
         requireSpace(knownBytes?.coerceAtLeast(0) ?: 0)
         val digest = MessageDigest.getInstance("SHA-256")
         try {
-            val stream = readSource { resolver.openInputStream(uri) } ?: throw unavailableSource()
-            stream.use { source ->
+            val view = if (Build.VERSION.SDK_INT >= 29 && uri.authority == MediaStore.AUTHORITY &&
+                context.checkSelfPermission(android.Manifest.permission.ACCESS_MEDIA_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) MediaStore.setRequireOriginal(uri) else uri
+            val stream = readSource { resolver.openInputStream(view) } ?: throw unavailableSource()
+            timings.measure("copySha") { stream.use { source ->
                 partial.outputStream().use { sink ->
                     transfer(source, sink, digest, document = true, cancelled = cancelled)
                     sink.fd.sync()
                 }
-            }
+            } }
             val hash = digest.hex()
             if (expectedDigest != null && hash != expectedDigest) {
                 throw MediaProblem("source_mismatch", "Байты выбранного файла отличаются от исходника задания.")
             }
-            val details = MediaValidation.inspect(partial, report = true)
+            val details = timings.measure("validation") { MediaValidation.inspect(partial, report = makeThumbnail, timings = timings) }
             if (cancelled()) throw MediaProblem("cancelled", "Операция отменена")
             val confirmedSource = trashSource?.takeIf {
                 OriginalTrash.sourceUri(context, uri, kind) == it
@@ -119,11 +238,14 @@ internal class LocalMedia(
             } else if (expectedDigest == null && sourceRecord.exists() && !sourceRecord.delete()) {
                 throw MediaProblem("cleanup_failed", "Не удалось очистить данные о прежнем исходнике")
             }
+            writeMarker(AtomicFile(File(folder, "source-original-access")),
+                if (originalMetadataAccess(uri)) "original" else "possibly-redacted")
             Files.move(partial.toPath(), input.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            thumbnails.prepare(folder, hash, details)
+            if (makeThumbnail) timings.measure("thumbnail") { thumbnails.prepare(folder, hash, details) }
             return details.describe() + mapOf(
                 "bytes" to input.length(), "sha256" to hash,
                 "trashSource" to confirmedSource,
+                "timings" to timings.report(),
             )
         } finally {
             partial.delete()
@@ -138,32 +260,53 @@ internal class LocalMedia(
     fun refreshSelectionThumbnail(id: String, sourceDigest: String): ByteArray? {
         requireIdentifier(id)
         val dir = File(root, "media/$id")
-        val input = File(dir, "original")
+        val input = sourceFileIfPresent(id) ?: return null
         if (!input.isFile || input.digest() != sourceDigest) return null
         val details = MediaValidation.inspect(input, decodeSamples = false)
         if (!thumbnails.prepare(dir, sourceDigest, details, force = true)) return null
         return thumbnails.read(dir, sourceDigest)
     }
 
-    fun checkLocalVideo(id: String) {
+    fun checkLocalVideo(id: String, conversion: String? = null) {
         val source = try {
-            MediaValidation.inspect(File(folder(id), "original"), decodeSamples = false)
+            MediaValidation.inspect(sourceFile(id), decodeSamples = false, metadataOnly = true)
         } catch (_: MediaProblem) {
             // Encoding checks the staged digest and exposes the source recovery action.
             return
+        } finally {
+            sources.close(id)
         }
-        if (source.mime == "video/mp4") requireLocalVideo(source)
+        if (source.mime == "video/mp4") requireLocalVideo(source, conversion)
     }
 
-    private fun requireLocalVideo(source: MediaDetails) {
-        if (source.pixelAspect != 1f) {
+    private fun requireLocalVideo(source: MediaDetails, conversion: String?) {
+        if (source.pixelAspect != 1f && source.mp4PixelAspect == null) {
             throw MediaProblem(
                 "local_video_aspect_unsupported",
                 "Телефон не может сохранить пропорции этого видео. Выберите сжатие на ПК.",
             )
         }
         val color = source.videoColor
-        if (color?.space == C.COLOR_SPACE_BT601 && color.standard != MediaFormat.COLOR_STANDARD_BT601_PAL) {
+        if (source.colorConversion != conversion) {
+            throw MediaProblem("local_video_color_unsupported",
+                "Для этого видео нужно подтвердить преобразование цвета в параметрах запуска. Исходник сохранён.")
+        }
+        if (conversion == "full-to-limited" &&
+            (color?.space !in setOf(C.COLOR_SPACE_BT709, C.COLOR_SPACE_BT601) || color?.transfer != C.COLOR_TRANSFER_SDR ||
+                !source.hasConsistentVideoColor)
+        ) {
+            throw MediaProblem("local_video_color_unsupported",
+                "Не удалось подтвердить цветовой стандарт для преобразования полного диапазона. Исходник сохранён.")
+        }
+        val exact = source.avcColorInfo
+        // Unknown/mismatched ISO primaries and matrix cannot be made safe by
+        // flattening them into Media3's BT.601 or defaulting to BT.709.
+        if (conversion != "bt709-defaults" && (color != null && color.standard !in setOf(0, MediaFormat.COLOR_STANDARD_BT709,
+                MediaFormat.COLOR_STANDARD_BT601_PAL, MediaFormat.COLOR_STANDARD_BT601_NTSC, MediaFormat.COLOR_STANDARD_BT2020) ||
+            exact != null && (exact.primaries != 2 && exact.androidStandard == 0 ||
+                exact.transfer !in setOf(1, 2, 6)) ||
+            color?.space == C.COLOR_SPACE_BT601 && color.standard !in setOf(MediaFormat.COLOR_STANDARD_BT601_PAL, MediaFormat.COLOR_STANDARD_BT601_NTSC))
+        ) {
             throw MediaProblem(
                 "local_video_color_unsupported",
                 "Телефон не может сохранить цветовой стандарт этого видео. Выберите сжатие на ПК.",
@@ -172,14 +315,7 @@ internal class LocalMedia(
         val width = source.displayWidth
         val height = source.displayHeight
         val mime = MediaFormat.MIMETYPE_VIDEO_AVC
-        // Media3 configures the encoder in landscape and carries display rotation in the MP4.
-        val requested = Size(maxOf(width, height), minOf(width, height))
-        val supported = EncoderUtil.getSupportedEncoders(mime).any { codec ->
-            val capabilities = codec.getCapabilitiesForType(mime)
-            MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface in capabilities.colorFormats &&
-                EncoderUtil.getSupportedResolution(codec, mime, requested.width, requested.height) == requested
-        }
-        if (!supported) {
+        if (!supportsEncoder(source, mime) && automaticVideoCodec(source, conversion) == mime) {
             throw MediaProblem(
                 "local_video_size_unsupported",
                 "Кодер телефона не поддерживает размер ${width}×${height}. Выберите сжатие на ПК.",
@@ -187,31 +323,84 @@ internal class LocalMedia(
         }
     }
 
+    private fun supportsEncoder(source: MediaDetails, mime: String, hardwareOnly: Boolean = false): Boolean {
+        val width = source.displayWidth
+        val height = source.displayHeight
+        // Media3 configures an encoder in landscape and writes display rotation.
+        val requested = Size(maxOf(width, height), minOf(width, height))
+        return EncoderUtil.getSupportedEncoders(mime).any { codec ->
+            (!hardwareOnly || EncoderUtil.isHardwareAccelerated(codec, mime)) &&
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface in codec.getCapabilitiesForType(mime).colorFormats &&
+                EncoderUtil.getSupportedResolution(codec, mime, requested.width, requested.height) == requested
+        }
+    }
+
+    private fun mayUseHevc(source: MediaDetails, conversion: String?): Boolean =
+        conversion == null && source.container?.iso == true &&
+            source.videoCodec == MediaFormat.MIMETYPE_VIDEO_HEVC && source.bitDepth == 8 &&
+            source.videoColor?.space == C.COLOR_SPACE_BT709 &&
+            source.videoColor.transfer == C.COLOR_TRANSFER_SDR &&
+            source.videoColor.range == C.COLOR_RANGE_LIMITED && source.hasConsistentVideoColor
+
+    private fun automaticVideoCodec(source: MediaDetails, conversion: String?): String =
+        if (mayUseHevc(source, conversion) && supportsEncoder(source, MediaFormat.MIMETYPE_VIDEO_HEVC, hardwareOnly = true)) {
+            MediaFormat.MIMETYPE_VIDEO_HEVC
+        } else MediaFormat.MIMETYPE_VIDEO_AVC
+
     suspend fun encode(
         id: String,
         attempt: String,
         originalDigest: String,
         keepPhotoMetadata: Boolean,
         compact: Boolean,
+        keepVideoMetadata: Boolean = false,
+        conversion: String? = null,
         cancelled: () -> Boolean,
     ): Map<String, Any?> {
         requireIdentifier(attempt)
         val folder = folder(id)
-        val input = File(folder, "original")
+        progress(mapOf("id" to attempt, "phase" to "validating_input"))
+        val input = withContext(Dispatchers.IO) { sourceFile(id) }
         val source = withContext(Dispatchers.IO) {
-            if (!input.isFile || input.digest() != originalDigest) {
+            if (!input.isFile || input.digest(cancelled) != originalDigest) {
                 throw MediaProblem("source_changed", "Рабочая копия исходника изменилась")
             }
             requireSpace(input.length())
             MediaValidation.inspect(input, decodeSamples = false, countFrames = true, checkAudioTiming = true).also {
-                if (it.mime == "video/mp4") requireLocalVideo(it)
+                if (it.mime == "video/mp4") requireLocalVideo(it, conversion)
             }
         }
         val name = "result-$attempt"
+        if (keepPhotoMetadata || keepVideoMetadata) {
+            val copied = File(folder, "original").isFile
+            val confirmed = if (copied) readMarker(AtomicFile(File(folder, "source-original-access"))) == "original"
+                else sources.hasRecipe(id) && originalMetadataAccess(sources.uri(id))
+            if (!confirmed) {
+                sources.close(id)
+                throw MediaProblem("metadata_access", "Не подтверждён доступ к исходным геометкам этой рабочей копии. Выберите исходник заново с доступом к GPS или явно отключите сохранение метаданных.")
+            }
+        }
         val output = File(folder, "$name.${source.extension}")
         if (output.exists()) throw MediaProblem("attempt_exists", "Попытка уже содержит выходной файл")
         PublicationJournal(folder).fresh(attempt)
         var retain = false
+        var codecBackend: Map<String, Any?> = emptyMap()
+        var outputCodec = if (source.container != null) automaticVideoCodec(source, conversion)
+            else MediaFormat.MIMETYPE_VIDEO_AVC
+        var avcFallback = false
+        val capture = if (source.mime == "video/mp4" && keepVideoMetadata) withContext(Dispatchers.IO) {
+            try {
+                MediaValidation.capture(input, source).also {
+                    if ((source.videoHasDate && !it.hasDate) ||
+                        (source.videoHasLocation && !it.hasLocation)) {
+                        throw IllegalArgumentException("Unrecognized capture fields")
+                    }
+                }
+            } catch (_: Exception) {
+                sources.close(id)
+                throw MediaProblem("metadata_unsupported", "Не удалось безопасно прочитать дату или GPS видео. Исходник сохранён. Для этого файла можно явно отключить сохранение метаданных.")
+            }
+        } else null
         try {
             if (cancelled()) throw MediaProblem("cancelled", "Операция отменена")
             if (source.mime == "image/jpeg") {
@@ -220,62 +409,135 @@ internal class LocalMedia(
                         "format" to "jpeg", "quality" to if (compact) 65 else 82,
                         "keepOriginalIfLarger" to false,
                     )), folder.path, name)
-                    if (keepPhotoMetadata) source.jpegMetadata!!.writeTo(output)
+                    if (keepPhotoMetadata) try { source.jpegMetadata!!.writeTo(output) }
+                    catch (failure: MediaProblem) { throw failure }
+                    catch (_: Exception) { throw MediaProblem("metadata_unsupported", "Не удалось перенести дату или GPS JPEG. Исходник сохранён; можно явно выключить сохранение метаданных.") }
                 }
             }
-            suspend fun encodeVideo(software: Boolean) {
-                video.compress(attempt, input.path, CompressionConfig.fromMap(mapOf(
-                    "codec" to "h264", "qualityPercent" to if (compact) 38 else 65,
+            suspend fun encodeVideo(software: Boolean, codecToneMapping: Boolean = false) {
+                progress(mapOf("id" to attempt, "phase" to "encoding", "software" to software))
+                codecBackend = video.compress(attempt, input.path, CompressionConfig.fromMap(mapOf(
+                    "codec" to (if (outputCodec == MediaFormat.MIMETYPE_VIDEO_HEVC) "h265" else "h264"),
+                    "qualityPercent" to if (compact) 38 else 65,
                     "keepOriginalIfLarger" to false,
                 )), folder.path, name,
-                    source.videoColor?.takeIf { !source.hasConsistentVideoColor || software }?.let {
-                        ColorInfo.Builder().setColorSpace(it.space).setColorRange(it.range)
+                    if (conversion == "bt709-defaults") ColorInfo.SDR_BT709_LIMITED else source.videoColor?.takeIf {
+                        conversion != "hdr-to-sdr" &&
+                            (conversion == "full-to-limited" || !source.hasConsistentVideoColor || software || it.space == C.COLOR_SPACE_BT601)
+                    }?.let {
+                        ColorInfo.Builder().setColorSpace(it.space)
+                            .setColorRange(if (conversion == "full-to-limited") C.COLOR_RANGE_LIMITED else it.range)
                             .setColorTransfer(it.transfer).build()
                     },
+                    encoderColorStandard = source.videoColor?.standard?.takeIf {
+                        it == MediaFormat.COLOR_STANDARD_BT601_NTSC && source.hasConsistentVideoColor
+                    },
+                    hdrMode = when {
+                        codecToneMapping -> Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC
+                        conversion == "hdr-to-sdr" -> Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
+                        else -> Composition.HDR_MODE_KEEP_HDR
+                    },
+                    preferSoftwareDecoder = conversion == "full-to-limited",
                     forceSoftware = software,
+                    preserveSourcePixels = source.mp4PixelAspect != null && source.pixelAspect != 1f,
                 )
             }
             suspend fun checkedOutput(): MediaDetails = withContext(Dispatchers.IO) {
+                progress(mapOf("id" to attempt, "phase" to "validating_output"))
                 if (cancelled()) throw MediaProblem("cancelled", "Операция отменена")
+                if (source.mime == "video/mp4") try {
+                    val rotation = com.example.smart_compressor.media.codec.MediaProbe.videoInfo(output.path)["rotation"] as Int
+                    val aspect = source.mp4PixelAspect?.takeIf { source.pixelAspect != 1f }
+                        ?.rotated((rotation - source.rotation) % 180 != 0)
+                    val ntsc = source.avcColorInfo?.takeIf {
+                        source.hasConsistentVideoColor && it.androidStandard == MediaFormat.COLOR_STANDARD_BT601_NTSC
+                    }?.copy(fullRange = false)
+                    Mp4CaptureMetadata.apply(output, capture, aspect, ntsc)
+                } catch (_: IllegalArgumentException) {
+                    throw MediaProblem("metadata_changed", "Дата или GPS не прошли проверку в копии. Непроверенный результат не сохранён; исходник не изменён.")
+                }
                 MediaValidation.inspect(output, countFrames = true, checkAudioTiming = true).also {
-                    MediaValidation.compare(source, it, keepPhotoMetadata)
+                    MediaValidation.compare(source, it, keepPhotoMetadata, conversion, outputCodec)
+                    if (conversion == "full-to-limited") VideoLuma.verifyRangeConversion(input, output, source, it, cancelled)
                 }
             }
             var softwareFallback = false
             val result = if (source.mime == "video/mp4") {
-                encodeVideo(false)
                 try {
+                    encodeVideo(false)
                     checkedOutput()
-                } catch (failure: MediaProblem) {
-                    if (failure.code != "video_color_changed") throw failure
+                } catch (failure: Exception) {
+                    val export = generateSequence<Throwable>(failure) { it.cause }
+                        .take(16).filterIsInstance<ExportException>().firstOrNull()
+                    val retryEncoder = (failure as? MediaProblem)?.code == "video_color_changed" ||
+                        export?.errorCode in setOf(
+                            ExportException.ERROR_CODE_ENCODER_INIT_FAILED,
+                            ExportException.ERROR_CODE_ENCODING_FAILED,
+                            ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED,
+                        )
+                    val retryToneMapping = conversion == "hdr-to-sdr" && Build.VERSION.SDK_INT >= 31 &&
+                        export?.errorCode in setOf(
+                            ExportException.ERROR_CODE_DECODER_INIT_FAILED,
+                            ExportException.ERROR_CODE_DECODING_FAILED,
+                            ExportException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                            ExportException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED,
+                        )
+                    val retryAvc = outputCodec == MediaFormat.MIMETYPE_VIDEO_HEVC &&
+                        (retryEncoder || failure is MediaProblem && failure.code in setOf(
+                            "unsupported_media", "invalid_media", "video_frame_loss",
+                        ))
+                    if ((!retryEncoder && !retryToneMapping && !retryAvc) || cancelled()) throw failure
                     withContext(Dispatchers.IO) {
                         if (cancelled()) throw MediaProblem("cancelled", "Операция отменена")
-                        if (!output.delete()) throw MediaProblem("cleanup_failed", "Не удалось удалить неподтверждённую рабочую копию")
+                        if (output.exists() && !output.delete()) throw MediaProblem("cleanup_failed", "Не удалось удалить неподтверждённую рабочую копию")
                         if (!input.isFile || input.digest() != originalDigest) {
                             throw MediaProblem("source_changed", "Рабочая копия исходника изменилась")
                         }
                         requireSpace(input.length())
                     }
-                    android.util.Log.w("SmartCompressor", "Color validation rejected codec output; retrying once with software encoder")
-                    softwareFallback = true
-                    encodeVideo(true)
+                    if (retryAvc) {
+                        outputCodec = MediaFormat.MIMETYPE_VIDEO_AVC
+                        avcFallback = true
+                    }
+                    softwareFallback = retryEncoder && !retryAvc
+                    encodeVideo(softwareFallback, codecToneMapping = retryToneMapping)
                     checkedOutput()
                 }
             } else checkedOutput()
             return withContext(Dispatchers.IO) {
                 if (cancelled()) throw MediaProblem("cancelled", "Операция отменена")
                 val bytes = output.length()
+                if (sources.hasRecipe(id) && !File(folder, "original").isFile) {
+                    sources.check(id)
+                    if (input.digest(cancelled) != originalDigest) {
+                        throw MediaProblem("source_changed", "Исходник изменился во время сжатия. Непроверенная копия не сохранена.")
+                    }
+                }
                 FileSync.sync(output)
                 val verified = result.describe() + mapOf(
                     "bytes" to bytes, "smaller" to (bytes < input.length()), "sha256" to output.digest(),
                     "sourceMedia" to source.report(),
-                    "softwareFallback" to softwareFallback,
+                    "softwareFallback" to softwareFallback, "avcFallback" to avcFallback, "colorConversion" to conversion,
+                    "codecBackend" to codecBackend.filterKeys { it in setOf("videoEncoder", "videoDecoder", "encoderHardwareAccelerated") },
+                    "captureMetadataVerified" to true,
                 )
                 if (cancelled()) throw MediaProblem("cancelled", "Операция отменена")
                 retain = true
                 verified
             }
         } catch (error: Exception) {
+            if (generateSequence<Throwable>(error) { it.cause }.take(16).any { it is HdrInputRequiresChoice }) {
+                throw MediaProblem("unsupported_media", "HDR требует отдельного режима и явного выбора потерь. Неявное HDR→SDR не выполняется; исходник сохранён.")
+            }
+            if (conversion == "hdr-to-sdr" && !cancelled()) {
+                val export = generateSequence<Throwable>(error) { it.cause }
+                    .take(16).filterIsInstance<ExportException>().firstOrNull()
+                if (export != null && export.errorCode != ExportException.ERROR_CODE_MUXING_FAILED) {
+                    android.util.Log.w("SmartCompressor", "HDR tone mapping failed (codec/effect code ${export.errorCode})", export)
+                    throw MediaProblem("hdr_conversion_unavailable",
+                        "Не удалось преобразовать HDR в SDR средствами устройства. Исходник сохранён.")
+                }
+            }
             // The platform muxer can lose the native errno when forwarding the failure.
             val muxerFailed = generateSequence<Throwable>(error) { it.cause }.take(16).any {
                 it is ExportException && it.errorCode == ExportException.ERROR_CODE_MUXING_FAILED
@@ -286,6 +548,7 @@ internal class LocalMedia(
             throw error
         } finally {
             if (!retain) output.delete()
+            sources.close(id)
         }
     }
 
@@ -300,7 +563,7 @@ internal class LocalMedia(
     ): Map<String, Any> {
         requireIdentifier(attempt)
         val dir = folder(id)
-        val original = File(dir, "original")
+        val original = sourceFile(id)
         if (!original.isFile || original.digest() != sourceDigest) {
             throw MediaProblem("source_changed", "Рабочая копия исходника изменилась")
         }
@@ -344,6 +607,16 @@ internal class LocalMedia(
         val result = MediaValidation.inspect(candidate, checkAudioTiming = true, report = true)
         try {
             MediaValidation.compare(source, result, false)
+            if (source.mime == "video/mp4") {
+                val metadata = Mp4CaptureMetadata.read(candidate)
+                if (metadata.hasDate || metadata.hasLocation) {
+                    throw MediaProblem("metadata_changed", "ПК не удалил дату или GPS видео. Непроверенная копия не сохранена.")
+                }
+            }
+            if (sources.hasRecipe(id) && !File(folder(id), "original").isFile) {
+                sources.check(id)
+                if (original.digest() != sourceDigest) throw MediaProblem("source_changed", "Исходник изменился во время проверки ответа ПК")
+            }
         } catch (failure: MediaProblem) {
             if (candidate == scratch) scratch.delete()
             throw failure
@@ -354,6 +627,7 @@ internal class LocalMedia(
         return result.describe() + mapOf(
             "bytes" to bytes, "smaller" to (bytes < original.length()), "sha256" to resultDigest,
             "sourceMedia" to source.report(),
+            "captureMetadataVerified" to true,
         )
     }
 
@@ -400,6 +674,7 @@ internal class LocalMedia(
     }
 
     fun release(id: String) = synchronized(publicationLock) {
+        sources.close(id)
         requireIdentifier(id)
         val dir = File(root, "media/$id")
         if (!dir.exists()) return@synchronized
@@ -656,11 +931,11 @@ internal class LocalMedia(
         return published(finished, resultDigest)
     }
 
-    data class PreparedCheck(val sourceDigest: String?, val countFrames: Boolean, val keepPhotoMetadata: Boolean)
+    data class PreparedCheck(val sourceDigest: String?, val countFrames: Boolean, val keepPhotoMetadata: Boolean, val keepVideoMetadata: Boolean = false, val conversion: String? = null)
 
     private fun validatePreparedCopy(id: String, attempt: String, resultDigest: String, check: PreparedCheck) {
-        val source = File(folder(id), "original")
-        if (check.sourceDigest == null || !source.isFile || source.digest() != check.sourceDigest) {
+        val source = sourceFileIfPresent(id)
+        if (check.sourceDigest == null || source == null || !source.isFile || source.digest() != check.sourceDigest) {
             throw MediaProblem("source_changed", "Рабочий исходник недоступен или изменился. Выберите тот же исходник снова; скрытая копия удерживается.")
         }
         val output = resultFile(id, attempt)
@@ -672,7 +947,16 @@ internal class LocalMedia(
                 source, decodeSamples = false, countFrames = check.countFrames, checkAudioTiming = true,
             )
             val copy = MediaValidation.inspect(output, countFrames = check.countFrames, checkAudioTiming = true)
-            MediaValidation.compare(original, copy, check.keepPhotoMetadata)
+            val codec = if (check.countFrames && mayUseHevc(original, check.conversion) &&
+                copy.videoCodec == MediaFormat.MIMETYPE_VIDEO_HEVC) MediaFormat.MIMETYPE_VIDEO_HEVC
+                else MediaFormat.MIMETYPE_VIDEO_AVC
+            MediaValidation.compare(original, copy, check.keepPhotoMetadata, check.conversion, codec)
+            if (check.conversion == "full-to-limited") VideoLuma.verifyRangeConversion(source, output, original, copy) { false }
+            if (original.mime == "video/mp4") {
+                val wanted = if (check.keepVideoMetadata) MediaValidation.capture(source, original)
+                    else Mp4CaptureMetadata.Capture(0, 0, emptyList())
+                if (!wanted.same(Mp4CaptureMetadata.read(output))) throw MediaProblem("metadata_changed", "Дата или GPS подготовленной копии не прошли проверку")
+            }
         } catch (failure: MediaProblem) {
             throw MediaProblem("publication_invalid", "${failure.message}. Повторите обработку файла.")
         }
@@ -780,7 +1064,10 @@ internal class LocalMedia(
 
     fun matches(uri: Uri, expectedDigest: String): Boolean {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT)
-        return resolver.openInputStream(uri)?.use { stream ->
+        val view = if (Build.VERSION.SDK_INT >= 29 && uri.authority == MediaStore.AUTHORITY &&
+            context.checkSelfPermission(android.Manifest.permission.ACCESS_MEDIA_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) MediaStore.setRequireOriginal(uri) else uri
+        return resolver.openInputStream(view)?.use { stream ->
             val digest = MessageDigest.getInstance("SHA-256")
             transfer(stream, null, digest) { false }
             digest.hex() == expectedDigest
@@ -806,7 +1093,8 @@ internal class LocalMedia(
     private fun availableWorkspaceBytes() = StatFs(context.filesDir.path).availableBytes
 
     private fun requireSpace(required: Long) {
-        if (availableWorkspaceBytes() < required + WORKSPACE_RESERVE_BYTES) {
+        val available = availableWorkspaceBytes()
+        if (required < 0 || required > available || WORKSPACE_RESERVE_BYTES > available - required) {
             throw MediaProblem("no_space", "Недостаточно свободного места для рабочей копии")
         }
     }
@@ -815,9 +1103,9 @@ internal class LocalMedia(
         require(id.matches(Regex("[a-f0-9]{32}"))) { "Недопустимый идентификатор задания" }
     }
 
-    private fun File.digest(): String {
+    private fun File.digest(cancelled: () -> Boolean = { false }): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        inputStream().use { transfer(it, null, digest) { false } }
+        inputStream().use { transfer(it, null, digest, cancelled = cancelled) }
         return digest.hex()
     }
 
@@ -844,7 +1132,7 @@ internal class LocalMedia(
             val size = if (document) readSource { source.read(buffer) } else source.read(buffer)
             if (size == -1) break
             total += size
-            if (total > MediaValidation.MAX_BYTES) throw MediaProblem("file_limit", "Файл больше 256 МиБ")
+            if (sink != null && total % (8L * 1024 * 1024) < size) requireSpace(0)
             sink?.write(buffer, 0, size)
             digest.update(buffer, 0, size)
         }

@@ -59,6 +59,12 @@ const _reasons = {
   'legacy_error',
   'manifest_conflict',
   'media_failed',
+  'metadata_access',
+  'metadata_changed',
+  'metadata_unsupported',
+  'working_copy_required',
+  'file_in_use',
+  'unsupported_video_target',
   'new_jobs_paused',
   'no_space',
   'other_error',
@@ -102,11 +108,13 @@ const _reasons = {
   'local_video_aspect_unsupported',
   'video_aspect_changed',
   'video_audio_changed',
+  'hdr_conversion_unavailable',
   'local_video_color_unsupported',
   'video_color_changed',
   'windows_codec',
   'worker_failed',
   'worker_limits_unavailable',
+  'worker_stalled',
   'worker_unavailable',
   'worker_stopped',
   'wrong_peer',
@@ -118,6 +126,10 @@ String diagnosticReason(Object? value) =>
 
 /// A complete Android journal line holds either a single item or a batch.
 Iterable<Map<String, Object?>> androidJournalItems(Map<String, Object?> entry) {
+  if (entry.containsKey('hiddenHistory') ||
+      entry.containsKey('restoredHistory')) {
+    return const [];
+  }
   final batch = entry['items'];
   if (batch == null) return [entry];
   return (batch as List).cast<Map<String, Object?>>();

@@ -41,7 +41,10 @@ void main() {
       await settings.initialize();
       expect(settings.ready, isTrue);
       expect(settings.value.photoCompact, isFalse);
-      expect(settings.value.keepPhotoMetadata, isFalse);
+      expect(settings.value.keepPhotoMetadata, isTrue);
+      expect(settings.value.keepVideoMetadata, isTrue);
+      expect(settings.value.copyBeforeCompression, isFalse);
+      expect(settings.value.showCompressed, isFalse);
       expect(
         await settings.save(
           const AppPreferences(
@@ -76,7 +79,7 @@ void main() {
       expect(stored, text);
       expect(await settings.save(const AppPreferences(), reset: true), isTrue);
       expect(settings.ready, isTrue);
-      expect(AppPreferences.decode(stored!).keepPhotoMetadata, isFalse);
+      expect(AppPreferences.decode(stored!).keepPhotoMetadata, isTrue);
       settings.dispose();
     }
   });
@@ -138,7 +141,7 @@ void main() {
       expect(restored.videoCompact, compact);
       expect(restored.photoDestination.album, 'Съёмка');
       expect(restored.keepPhotoMetadata, isTrue);
-      expect(restored.encode(), contains('"schema":2'));
+      expect(restored.encode(), contains('"schema":3'));
       expect(restored.encode(), isNot(contains('"compact":')));
     }
   });
@@ -152,4 +155,24 @@ void main() {
       expect(() => AppPreferences.decode(text), throwsFormatException);
     }
   });
+  test(
+    'migration respects photo refusal and current video and gallery choices',
+    () {
+      final legacy = AppPreferences.decode(
+        '{"schema":2,"photoCompact":false,"videoCompact":false,"keepPhotoMetadata":false}',
+      );
+      expect(legacy.keepPhotoMetadata, isFalse);
+      expect(legacy.keepVideoMetadata, isTrue);
+      final saved = legacy.copyWith(
+        keepVideoMetadata: false,
+        showCompressed: true,
+        copyBeforeCompression: true,
+      );
+      final restarted = AppPreferences.decode(saved.encode());
+      expect(restarted.keepPhotoMetadata, isFalse);
+      expect(restarted.keepVideoMetadata, isFalse);
+      expect(restarted.showCompressed, isTrue);
+      expect(restarted.copyBeforeCompression, isTrue);
+    },
+  );
 }

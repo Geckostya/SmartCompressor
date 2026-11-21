@@ -12,7 +12,13 @@ import 'gallery_destination.dart';
 import 'media_facts.dart';
 import 'selection_thumbnails.dart';
 import 'sha256.dart';
+import 'catalog_selection.dart';
 import 'storage_failure.dart';
+import 'media_viewer.dart';
+import 'saved_media_access.dart';
+import 'queue_progress.dart';
+import 'live_progress.dart';
+import 'performance_cache.dart';
 
 enum LocalPhase {
   checking,
@@ -93,6 +99,16 @@ class LocalItem {
 
   bool get compact => data['compact'] == true;
   bool get keepPhotoMetadata => data['keepPhotoMetadata'] == true;
+  String? get colorConversion => data['colorConversion'] as String?;
+  bool get keepVideoMetadata => data['keepVideoMetadata'] == true;
+  int? videoTarget({required bool compact, bool onComputer = false}) {
+    final plan = data['plannedVideoKbps'];
+    final value = plan is Map ? plan[compact ? 'compact' : 'quality'] : null;
+    return value is int && value > 0
+        ? (onComputer ? value.clamp(100, 32000) : value)
+        : null;
+  }
+
   int? get width => data['width'] as int?;
   int? get height => data['height'] as int?;
   bool get hasAudio => data['hasAudio'] == true;
@@ -101,13 +117,32 @@ class LocalItem {
   String? get peerKey => data['peerKey'] as String?;
   bool get remote => peerKey != null;
   bool get receiptPending => data['receiptPending'] == true;
+  bool get processingTerminal => const {
+    LocalPhase.saved,
+    LocalPhase.review,
+    LocalPhase.failed,
+    LocalPhase.skipped,
+    LocalPhase.cancelled,
+  }.contains(phase);
   bool get remoteReady => data['remoteReady'] == true;
   String? get originalState => data['originalState'] as String?;
+  String? get copyTrashState => data['copyTrashState'] as String?;
+  bool get canTrashCopy =>
+      phase == LocalPhase.saved &&
+      savedUri != null &&
+      data['resultSha256'] is String &&
+      copyTrashState != 'trashed' &&
+      copyTrashState != 'pending' &&
+      copyTrashState != 'uncertain' &&
+      originalState != 'pending';
   bool get canReviewOriginal =>
       phase == LocalPhase.saved &&
       savedUri != null &&
       data['sourceSha256'] is String &&
       data['resultSha256'] is String &&
+      copyTrashState != 'trashed' &&
+      copyTrashState != 'pending' &&
+      copyTrashState != 'uncertain' &&
       originalState != 'trashed' &&
       originalState != 'pending' &&
       originalState != 'uncertain';
@@ -137,7 +172,10 @@ class LocalItem {
 
   bool get canRelease => switch (phase) {
     LocalPhase.saved =>
-      originalState != 'pending' && originalState != 'uncertain',
+      originalState != 'pending' &&
+          originalState != 'uncertain' &&
+          copyTrashState != 'pending' &&
+          copyTrashState != 'uncertain',
     LocalPhase.skipped || LocalPhase.cancelled => true,
     _ => false,
   };
@@ -146,7 +184,9 @@ class LocalItem {
     LocalPhase.saved =>
       !receiptPending &&
           originalState != 'pending' &&
-          originalState != 'uncertain',
+          originalState != 'uncertain' &&
+          copyTrashState != 'pending' &&
+          copyTrashState != 'uncertain',
     LocalPhase.skipped || LocalPhase.cancelled || LocalPhase.failed => true,
     _ => false,
   };
@@ -156,8 +196,22 @@ class LocalItem {
       data['failedAt'] == 'checking' &&
       sourceSha256 == null &&
       attempt == null;
+  bool get selectionFailure =>
+      _failedSelection && data['queueConfigured'] != true;
 
   bool get canExclude => phase == LocalPhase.ready || _failedSelection;
+  bool get canReconfigure =>
+      phase == LocalPhase.failed &&
+      const {
+        'metadata_access',
+        'metadata_changed',
+        'metadata_unsupported',
+        'working_copy_required',
+        'unsupported_video_target',
+        'local_video_color_unsupported',
+        'local_video_size_unsupported',
+        'local_video_aspect_unsupported',
+      }.contains(data['errorCode']);
 
   bool get excludedFromSelection =>
       phase == LocalPhase.skipped && attempt == null;
@@ -204,7 +258,8 @@ class LocalItem {
 /// Durable local queue. Only one file operation is dispatched to the platform
 /// at a time. The platform owns temporary media and idempotent publication.
 class LocalJobs extends ChangeNotifier {
-  LocalJobs() {
+  LocalJobs({PerformanceCache? performanceCache})
+    : _performance = performanceCache {
     _progressSubscription = _events.receiveBroadcastStream().listen((event) {
       if (event is! Map) return;
       if (event['workInterrupted'] case final String reason) {
@@ -217,7 +272,43 @@ class LocalJobs extends ChangeNotifier {
         error = _backgroundMessage(code);
         _notify();
       } else if (event['id'] == _active?.attempt) {
-        progress = (event['progress'] as num?)?.toDouble();
+        if (event['phase'] case final String phase) {
+          if (_codecPhase == 'encoding' && phase == 'validating_output') {
+            _codecMilliseconds = _liveClock.elapsedMicroseconds / 1000;
+          }
+          if (phase == 'encoding') _codecMilliseconds = null;
+          _codecPhase = phase;
+          _stepClock
+            ..reset()
+            ..start();
+          if (phase == 'encoding') _softwarePass = event['software'] == true;
+          _liveProgress.reset();
+          _liveWasReliable = false;
+          _liveFirstReliableAt = null;
+          if (phase == 'encoding') _liveProgress.add(0, 0);
+          _liveClock
+            ..reset()
+            ..start();
+          progress = null;
+          _stepFraction = null;
+        }
+        if (event['progress'] case final num value) {
+          if (_codecPhase == null) {
+            _codecPhase = 'encoding';
+            _liveClock
+              ..reset()
+              ..start();
+          }
+          if (_codecPhase == 'encoding' &&
+              value.isFinite &&
+              value >= 0 &&
+              value <= 1) {
+            progress = value.toDouble();
+            _stepFraction = progress;
+            _liveProgress.add(progress!, _liveClock.elapsedMilliseconds);
+          }
+        }
+        _startLiveTicker();
         _notify();
       }
     }, onError: (Object _) {});
@@ -226,7 +317,7 @@ class LocalJobs extends ChangeNotifier {
   static const _channel = MethodChannel('smartcompressor/media');
   static const _events = EventChannel('smartcompressor/media/progress');
   static final _random = Random.secure();
-  static const _publicationValidationRevision = 2;
+  static const _publicationValidationRevision = 3;
 
   final thumbnails = SelectionThumbnails();
   final _items = <String, LocalItem>{};
@@ -251,11 +342,607 @@ class LocalJobs extends ChangeNotifier {
   CompanionClient? _connection;
 
   bool busy = false;
+  bool _queueRunning = false;
+  bool _startingBatch = false;
+  bool _selecting = false;
+  bool _selectionCancelled = false;
+  final _selectionIds = <String>{};
+  bool get canCancelSelection =>
+      _selecting && !_selectionCancelled && _selectionIds.isNotEmpty;
+  bool _queuePaused = false;
+  bool _foregroundLocal = false, _foregroundRemote = false;
+  int _foregroundUsers = 0;
+  Future<void>? _queuePump;
+  final _queueIds = <String>[];
+  final _fileActions = <String>{};
+  final _copying = <String>{};
+  final _copyCancelled = <String>{};
+  bool copying(LocalItem item) => _copying.contains(item.id);
+  bool copyCancelPending(LocalItem item) => _copyCancelled.contains(item.id);
+  final _startingIds = <String>{};
+  String? _dispatchingId;
+  final _sessionIds = <String>{};
+  int _completionSequence = 0;
+  final _legacyCompletedOrder = <String, int>{};
+  int completedOrder(LocalItem item) =>
+      item.data['completedOrder'] as int? ??
+      _legacyCompletedOrder[item.id] ??
+      0;
+  final _stepMilliseconds = <String, Map<String, double>>{};
+  final _finishedSteps = <String>{};
+  String? _step;
+  double? _stepFraction;
+  final _liveProgress = LiveProgress();
+  final _liveClock = Stopwatch();
+  final _stepClock = Stopwatch();
+  PerformanceCache? _performance;
+  final _remoteProfiles = <String, String>{};
+  final _jobRemoteProfiles = <String, String>{};
+  final _unconfirmedRemoteJobs = <String>{};
+  int? _remoteProgressAge;
+  String? _observedRemoteIdentity;
+  final _remoteReceiptClock = Stopwatch();
+  double? _codecMilliseconds;
+  bool _liveWasReliable = false;
+  int? _liveFirstReliableAt;
+  Timer? _liveTicker;
+  String? _codecPhase;
+  bool _softwarePass = false;
+  void _startLiveTicker() {
+    _liveTicker ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_disposed || _active == null) {
+        _liveTicker?.cancel();
+        _liveTicker = null;
+      } else {
+        _notify();
+      }
+    });
+  }
+
+  String get progressStage => _step == 'computer'
+      ? (_codecPhase == 'encoding' ? 'Сжимаем на ПК' : 'Ожидаем ПК')
+      : _step == 'upload'
+      ? 'Передаём на ПК'
+      : _step == 'download'
+      ? 'Получаем копию'
+      : _step == 'verify'
+      ? 'Проверяем копию'
+      : _step == 'publish'
+      ? 'Сохраняем копию'
+      : _step == 'prepare'
+      ? 'Проверяем исходник'
+      : switch (_codecPhase) {
+          'validating_input' => 'Проверяем исходник',
+          'validating_output' => 'Проверяем копию',
+          'encoding' =>
+            _softwarePass
+                ? 'Повторное сжатие с сохранением цвета'
+                : 'Сжимаем видео',
+          _ => 'Обрабатываем файлы',
+        };
+  QueueEstimate get overallProgress {
+    if (_queueRunning &&
+        _codecPhase == 'validating_output' &&
+        _step == 'compress') {
+      return const QueueEstimate(
+        null,
+        null,
+      ); // This phase has no measured fraction.
+    }
+    final estimate = estimateQueue(
+      queueItems.map(_cost).toList(),
+      const [], // Imported journal rows never train this installation.
+      activeId: activeId,
+      activeStep: _step,
+      fraction: _stepFraction,
+      finishedSteps: _finishedSteps,
+      model: _performance?.rate,
+    );
+    final current = _active == null ? null : _items[_active!.id] ?? _active;
+    final cost = current == null ? null : _cost(current);
+    final units =
+        cost?.units[current?.remote == true ? 'computer' : 'compress'];
+    final prior = cost == null ? null : _performance?.rate(cost.group, 'codec');
+    final referenceRate = prior == null || units == null || units <= 0
+        ? null
+        : 1 / (prior.millisecondsPerUnit * units);
+    final remoteStalled =
+        _queueRunning &&
+        current?.remote == true &&
+        _codecPhase == 'encoding' &&
+        _remoteProgressAge != null &&
+        _remoteProgressAge! + _remoteReceiptClock.elapsedMilliseconds > 5000;
+    final codecStalled =
+        remoteStalled ||
+        (_queueRunning &&
+            (_step == 'compress' || _step == 'computer') &&
+            _codecPhase == 'encoding' &&
+            _liveProgress.stalled(
+              _liveClock.elapsedMilliseconds,
+              referenceRate: referenceRate,
+            ));
+    if (_queueRunning &&
+        (_step == 'compress' || _step == 'computer') &&
+        _codecPhase == 'encoding' &&
+        _active?.mime == 'video/mp4') {
+      final active = _items[_active!.id] ?? _active!,
+          fraction = _liveProgress.fraction;
+      if (fraction != null) {
+        final now = _liveClock.elapsedMilliseconds;
+        final rate = _liveProgress.rate(now);
+        if (rate != null) {
+          _liveWasReliable = true;
+          _liveFirstReliableAt ??= now;
+        }
+        final blend = blendCodecEstimate(
+          units: units ?? -1,
+          prior: _liveWasReliable && rate == null ? null : prior,
+          liveRate: rate,
+          elapsedMs: now,
+          liveAgeMs: _liveFirstReliableAt == null
+              ? 0
+              : now - _liveFirstReliableAt!,
+        );
+        final fullMs = codecStalled ? null : blend.fullMilliseconds;
+        final rows = queueItems
+            .where(
+              (item) =>
+                  !item.processingTerminal || item.phase == LocalPhase.saved,
+            )
+            .toList();
+        final activeCost = _cost(active);
+        final workStep = active.remote ? 'computer' : 'compress';
+        final activeUnits = activeCost.units[workStep] ?? -1;
+        final sameVideoWork =
+            activeUnits > 0 &&
+            (!active.remote || _performanceGroup(active) != null) &&
+            rows.every(
+              (item) =>
+                  item.mime == 'video/mp4' &&
+                  item.remote == active.remote &&
+                  _cost(item).group == activeCost.group &&
+                  (_cost(item).units[workStep] ?? -1) > 0,
+            );
+        if (sameVideoWork && rows.length > 1) {
+          double total = 0, done = 0;
+          for (final item in rows) {
+            final units = _cost(item).units[workStep]!;
+            total += units;
+            if (item.phase == LocalPhase.saved ||
+                item.data['resultSha256'] != null && item.id != active.id) {
+              done += units;
+            } else if (item.id == active.id) {
+              done += units * fraction;
+            }
+          }
+          final remainingMs = fullMs == null
+              ? null
+              : (total - done) / activeUnits * fullMs;
+          return QueueEstimate(
+            done / total,
+            remainingMs != null && remainingMs.isFinite && remainingMs > 0
+                ? predictionDuration(remainingMs)
+                : null,
+            scope: QueueEstimateScope.encodingQueue,
+            initial: !codecStalled && blend.initial,
+            stalled: codecStalled,
+          );
+        }
+        return QueueEstimate(
+          fraction,
+          fullMs == null || fraction >= 1
+              ? null
+              : predictionDuration((1 - fraction) * fullMs),
+          scope: QueueEstimateScope.currentEncoding,
+          initial: !codecStalled && blend.initial,
+          stalled: codecStalled,
+        );
+      }
+    }
+    if (_queueRunning &&
+        _step != null &&
+        _stepClock.elapsed > const Duration(seconds: 5)) {
+      return QueueEstimate(estimate.fraction, null, stalled: true);
+    }
+    return !_queueRunning && queueItems.any((item) => !item.processingTerminal)
+        ? QueueEstimate(estimate.fraction, null)
+        : estimate;
+  }
+
+  QueueCost _cost(LocalItem item) {
+    final media = item.sourceMedia;
+    final bytes = item.sourceBytes?.toDouble() ?? -1;
+    final pixels = item.width != null && item.height != null
+        ? item.width! * item.height!
+        : -1;
+    final duration = media?.integer('durationMs');
+    final work = item.mime == 'video/mp4'
+        ? (duration != null && pixels > 0 ? pixels * duration.toDouble() : -1.0)
+        : pixels.toDouble();
+    final measured = item.data['performanceMs'];
+    return QueueCost(
+      id: item.id,
+      group:
+          _performanceGroup(item, media: media) ??
+          'unprofiled:${item.peerKey ?? 'local'}:${item.mime}:${item.compact}:${item.keepPhotoMetadata}:${item.keepVideoMetadata}:${item.data['copyBeforeCompression'] == true}:${item.sourceMedia?.text('videoCodec')}:${_performanceRoute(item)}',
+      units: {
+        'prepare': item.data['preparationPlanned'] == true ? bytes : 0,
+        if (item.remote) ...{
+          'upload': bytes,
+          'computer': work,
+          'download': bytes,
+          'verify': bytes,
+        } else
+          'compress': work,
+        'publish': bytes,
+      },
+      measured: measured is Map
+          ? {
+              for (final entry in measured.entries)
+                if (entry.key is String && entry.value is num)
+                  entry.key as String: (entry.value as num).toDouble(),
+            }
+          : const {},
+      done: item.phase == LocalPhase.saved,
+      terminal: item.processingTerminal,
+    );
+  }
+
+  String _performanceRoute(LocalItem item) {
+    if (item.remote) return 'pc-mf';
+    return item.id == activeId && _softwarePass ||
+            item.data['softwareFallback'] == true
+        ? 'android-software'
+        : 'android-default';
+  }
+
+  String? _performanceGroup(LocalItem item, {MediaFacts? media}) {
+    final cache = _performance;
+    if (cache == null) return null;
+    final remote = item.remote
+        ? _jobRemoteProfiles[item.id] ?? _remoteProfiles[item.peerKey]
+        : null;
+    if (item.remote &&
+        (remote == null ||
+            _unconfirmedRemoteJobs.contains(item.id) ||
+            _peer == null ||
+            item.peerKey != _key(_peer!))) {
+      return null;
+    }
+    media ??= item.sourceMedia;
+    final duration = media?.integer('durationMs'),
+        frames = media?.integer('frameCount');
+    final fps =
+        media?.decimal('nominalFrameRate') ??
+        (duration != null && duration > 0 && frames != null
+            ? frames * 1000 / duration
+            : null);
+    return performanceGroup(
+      executor: cache.executor(remote),
+      mime: item.mime ?? '',
+      inputCodec: media?.text('videoCodec'),
+      width: item.width,
+      height: item.height,
+      fps: fps,
+      compact: item.compact,
+      metadata: item.mime == 'video/mp4'
+          ? item.keepVideoMetadata
+          : item.keepPhotoMetadata,
+      workingCopy: item.data['copyBeforeCompression'] == true,
+      route: _performanceRoute(item),
+      audio: item.hasAudio,
+      targetKbps: item.mime == 'video/mp4'
+          ? item.videoTarget(compact: item.compact, onComputer: item.remote)
+          : null,
+      audioCodec: media?.text('audioCodec'),
+      colorSpace: media?.text('colorSpace'),
+    );
+  }
+
+  void _rememberRemoteProfile(
+    CompanionPeer peer,
+    Map<String, dynamic> capabilities,
+  ) {
+    final profile = capabilities['performanceProfile'];
+    final key = _key(peer);
+    _remoteProfiles.remove(key);
+    final identity = remoteExecutorProfile(peer.pairingId, profile);
+    if (identity != null) _remoteProfiles[key] = identity;
+  }
+
+  void _observeRemotePerformance(
+    CompanionPeer peer,
+    LocalItem job,
+    Map<String, dynamic> status,
+  ) {
+    final value = RemotePerformanceSample.parse(
+      status['performance'],
+      peer.pairingId,
+      _remoteProfiles[_key(peer)],
+    );
+    if (value == null) {
+      _unconfirmedRemoteJobs.add(job.id);
+      _jobRemoteProfiles.remove(job.id);
+      _liveProgress.reset();
+      _codecPhase = null;
+      _codecMilliseconds = null;
+      _notify();
+      return;
+    }
+    if (!value.confirmed) {
+      _unconfirmedRemoteJobs.add(job.id);
+      _jobRemoteProfiles.remove(job.id);
+      _codecMilliseconds = null;
+    } else {
+      _unconfirmedRemoteJobs.remove(job.id);
+      _jobRemoteProfiles[job.id] = value.identity!;
+    }
+    if (_codecPhase != 'encoding' ||
+        _observedRemoteIdentity != value.identity) {
+      _codecPhase = 'encoding';
+      _liveWasReliable = false;
+      _liveFirstReliableAt = null;
+      _liveProgress.reset();
+      _liveClock
+        ..reset()
+        ..start();
+    }
+    _observedRemoteIdentity = value.identity;
+    _remoteProgressAge = value.ageMs;
+    _remoteReceiptClock
+      ..reset()
+      ..start();
+    _stepFraction = value.fraction;
+    progress = value.fraction;
+    _liveProgress.add(value.fraction, _liveClock.elapsedMilliseconds);
+    if (value.confirmed &&
+        value.codecMilliseconds != null &&
+        {'ready', 'delivered'}.contains(status['state'])) {
+      _codecMilliseconds = value.codecMilliseconds;
+    }
+    _notify();
+  }
+
+  Future<void> _loadPerformanceCache() async {
+    if (_performance != null || !Platform.isAndroid) return;
+    try {
+      final context = await _channel.invokeMapMethod<String, Object?>(
+        'performanceCacheContext',
+      );
+      if (context?['directory'] is! String ||
+          context?['installation'] is! String) {
+        return;
+      }
+      final installation = context!['installation'] as String;
+      if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(installation)) return;
+      _performance = await PerformanceCache.open(
+        File('${context['directory']}/rates.json'),
+        installation,
+      );
+    } on Object {
+      /* Cache unavailable: retain live-only progress. */
+    }
+  }
+
+  Future<void> _learnPerformance(LocalItem saved) async {
+    final cache = _performance, group = _performanceGroup(saved);
+    if (cache == null ||
+        group == null ||
+        saved.phase != LocalPhase.saved ||
+        saved.data['publicationValidation'] != _publicationValidationRevision ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(saved.sourceSha256 ?? '') ||
+        !RegExp(r'^[a-f0-9]{64}$')
+            .hasMatch(saved.data['resultSha256'] as String? ?? '') ||
+        saved.data['captureMetadataVerified'] != true) {
+      return;
+    }
+    final elapsed = _stepMilliseconds[saved.id];
+    if (elapsed == null || !elapsed.containsKey('publish')) return;
+    final cost = _cost(saved);
+    for (final step in elapsed.entries) {
+      if (saved.remote && step.key == 'computer') {
+        continue; // Queue wait is not encoder throughput.
+      }
+      final units = cost.units[step.key];
+      if (units != null) cache.learn(group, step.key, units, step.value);
+    }
+    final units = cost.units[saved.remote ? 'computer' : 'compress'];
+    if (_codecMilliseconds != null && units != null) {
+      cache.learn(group, 'codec', units, _codecMilliseconds!);
+    }
+    await cache.save();
+  }
+
+  Future<T> _timed<T>(
+    LocalItem item,
+    String step,
+    Future<T> Function() action,
+  ) async {
+    if (activeId == item.id) {
+      _step = step;
+      _stepClock
+        ..reset()
+        ..start();
+      _stepFraction = null;
+      _notify();
+    }
+    final watch = Stopwatch()..start();
+    try {
+      return await action();
+    } finally {
+      _stepMilliseconds.putIfAbsent(item.id, () => {})[step] =
+          watch.elapsedMicroseconds / 1000;
+      if (activeId == item.id) {
+        _finishedSteps.add(step);
+        _stepFraction = null;
+        _notify();
+      }
+    }
+  }
+
+  void _transferProgress(int completed, int total) {
+    if (total > 0 && completed / total > (_stepFraction ?? -1)) {
+      _stepClock
+        ..reset()
+        ..start();
+    }
+    _stepFraction = total > 0 ? completed / total : null;
+    _notify();
+  }
+
+  List<LocalItem> get queueItems => [for (final id in _sessionIds) ?_items[id]];
+  bool get queueRunning => _queueRunning;
+  bool get canSelect =>
+      canReadHistory &&
+      !_disposed &&
+      !_selecting &&
+      !_startingBatch &&
+      (!busy || _queueRunning) &&
+      (!_queueRunning || !_shouldStop);
+  bool get canEnqueue =>
+      canReadHistory &&
+      !_disposed &&
+      !_startingBatch &&
+      !_selecting &&
+      !_queuePaused &&
+      (!busy || _queueRunning) &&
+      (!_queueRunning || !_shouldStop);
+  bool itemBusy(LocalItem item) =>
+      _active?.id == item.id ||
+      _dispatchingId == item.id ||
+      _startingIds.contains(item.id) ||
+      _fileActions.contains(item.id) ||
+      item.originalState == 'pending' ||
+      item.copyTrashState == 'pending';
   double? progress;
   String? error;
   List<LocalItem> get items => List.unmodifiable(_items.values);
   List<LocalItem> get visibleItems =>
       _items.values.where((item) => !_hiddenHistory.contains(item.id)).toList();
+  List<LocalItem> get hiddenItems =>
+      _items.values.where((item) => _hiddenHistory.contains(item.id)).toList();
+
+  final _savedAccess =
+      <
+        String,
+        ({String fingerprint, DateTime checked, SavedMediaAccess value})
+      >{};
+  final _accessPending = <String>{};
+  Future<void> _accessTail = Future<void>.value();
+  String _accessFingerprint(LocalItem item) => jsonEncode([
+    item.uri,
+    item.savedUri,
+    item.sourceSha256,
+    item.data['resultSha256'],
+    item.sourceBytes,
+    item.outputBytes,
+    item.originalState,
+    item.copyTrashState,
+  ]);
+  SavedMediaAccess savedAccess(LocalItem item) {
+    final cached = _savedAccess[item.id];
+    if (cached != null && cached.fingerprint == _accessFingerprint(item)) {
+      return cached.value;
+    }
+    return SavedMediaAccess(
+      item.originalState == 'trashed'
+          ? SavedAccess.trashed
+          : SavedAccess.checking,
+      item.copyTrashState == 'trashed'
+          ? SavedAccess.trashed
+          : SavedAccess.checking,
+    );
+  }
+
+  Future<void> refreshSavedAccess(
+    Iterable<LocalItem> selection, {
+    bool force = false,
+  }) async {
+    final now = DateTime.now();
+    final candidates = selection.where((item) {
+      final cached = _savedAccess[item.id];
+      return item.phase == LocalPhase.saved &&
+          !_accessPending.contains(item.id) &&
+          !itemBusy(item) &&
+          (force ||
+              cached == null ||
+              cached.fingerprint != _accessFingerprint(item) ||
+              now.difference(cached.checked) > const Duration(seconds: 30));
+    }).toList();
+    if (candidates.isEmpty || _disposed) return;
+    _accessPending.addAll(candidates.map((e) => e.id));
+    final previous = _accessTail;
+    final completed = Completer<void>();
+    _accessTail = completed.future;
+    await previous;
+    try {
+      for (
+        var start = 0;
+        start < candidates.length && !_disposed;
+        start += 10
+      ) {
+        final batch = candidates.skip(start).take(10).toList();
+        final fingerprints = {
+          for (final item in batch) item.id: _accessFingerprint(item),
+        };
+        List<dynamic>? reply;
+        try {
+          reply = await _channel.invokeMethod<List<dynamic>>(
+            'inspectSavedMedia',
+            {
+              'items': [
+                for (final item in batch) ...[
+                  {'uri': item.uri, 'bytes': item.sourceBytes},
+                  if (item.savedUri != null)
+                    {'uri': item.savedUri, 'bytes': item.outputBytes},
+                ],
+              ],
+            },
+          );
+        } on Object {
+          // Old/unsupported bridge and revoked access are unknown, never deleted.
+        }
+        // The native map preserves request order. URI alone is insufficient:
+        // two historical versions can share a URI but expect different sizes.
+        final expected = batch.fold<int>(
+          0,
+          (n, item) => n + (item.savedUri == null ? 1 : 2),
+        );
+        var index = 0;
+        Object? next(String uri) {
+          final i = index++;
+          if (reply?.length != expected) return null;
+          final row = reply![i];
+          return row is Map && row['uri'] == uri ? row : null;
+        }
+
+        for (final item in batch) {
+          final originalAccess = next(item.uri);
+          final copyAccess = item.savedUri == null
+              ? null
+              : next(item.savedUri!);
+          final current = _items[item.id];
+          if (current == null ||
+              _accessFingerprint(current) != fingerprints[item.id]) {
+            continue;
+          }
+          _savedAccess[item.id] = (
+            fingerprint: fingerprints[item.id]!,
+            checked: now,
+            value: SavedMediaAccess(
+              SavedMediaAccess.read(originalAccess, item.originalState),
+              SavedMediaAccess.read(copyAccess, item.copyTrashState),
+            ),
+          );
+        }
+        _notify();
+      }
+    } finally {
+      _accessPending.removeAll(candidates.map((e) => e.id));
+      completed.complete();
+    }
+  }
+
   String? get activeId => _active?.id;
   bool get _shouldStop => _stopRequested || _backgroundPaused || _disposed;
   bool get canCancel =>
@@ -272,7 +959,11 @@ class LocalJobs extends ChangeNotifier {
   Future<bool?> configureNotifications() =>
       _channel.invokeMethod<bool>('configureNotifications');
 
+  Future<bool?> requestMediaLocation() =>
+      _channel.invokeMethod<bool>('requestMediaLocation');
+
   Future<void> initialize() => _perform(() async {
+    _legacyCompletedOrder.clear();
     _journal = null;
     final root = (await _channel.invokeMethod<String>('storageRoot'))!;
     final file = File('$root/jobs.jsonl');
@@ -290,8 +981,20 @@ class LocalJobs extends ChangeNotifier {
         hidden.addAll(historyIds(data['hiddenHistory']));
         continue;
       }
+      if (data.containsKey('restoredHistory')) {
+        hidden.removeAll(historyIds(data['restoredHistory']));
+        continue;
+      }
       for (final row in androidJournalItems(data)) {
         final item = LocalItem(row);
+        if (item.phase == LocalPhase.saved) {
+          final order =
+              item.data['completedOrder'] as int? ??
+              _legacyCompletedOrder[item.id] ??
+              ++_completionSequence;
+          if (order > _completionSequence) _completionSequence = order;
+          _legacyCompletedOrder[item.id] = order;
+        }
         item.phase; // Validate before any state becomes visible.
         item.destinationChange;
         restored[item.id] = item;
@@ -332,6 +1035,7 @@ class LocalJobs extends ChangeNotifier {
       ..clear()
       ..addAll(hidden);
     _journal = file;
+    await _loadPerformanceCache();
     for (final item in restored.values.where((item) => item.canRelease)) {
       await _release(item);
     }
@@ -348,6 +1052,10 @@ class LocalJobs extends ChangeNotifier {
         'reconcileTrash',
         interruptedTrash.skip(i).take(20).toList(),
       );
+    }
+    for (final item
+        in items.where((item) => item.copyTrashState == 'pending').toList()) {
+      await _finishCopyTrash('reconcileTrash', item);
     }
     try {
       final savedPeer = await _channel.invokeMethod<String>('readPeer');
@@ -419,7 +1127,10 @@ class LocalJobs extends ChangeNotifier {
         final latest = <String, Map<String, Object?>>{};
         for (final line in const LineSplitter().convert(utf8.decode(bytes))) {
           final entry = (jsonDecode(line) as Map).cast<String, Object?>();
-          if (entry.containsKey('hiddenHistory')) continue;
+          if (entry.containsKey('hiddenHistory') ||
+              entry.containsKey('restoredHistory')) {
+            continue;
+          }
           for (final row in androidJournalItems(entry)) {
             latest[row['id']! as String] = row;
           }
@@ -448,17 +1159,52 @@ class LocalJobs extends ChangeNotifier {
     return result;
   }
 
-  Future<void> clearHistory(Set<String> confirmed) => _perform(() async {
-    final ids = visibleItems
-        .where((item) => item.canHideFromHistory && confirmed.contains(item.id))
-        .map((item) => item.id)
-        .toList();
-    if (ids.isEmpty) return;
-    await _journalTail;
-    await _appendJournal('${jsonEncode({'hiddenHistory': ids})}\n');
-    _hiddenHistory.addAll(ids);
-    thumbnails.dropIds(ids.toSet());
-  });
+  Future<void> clearHistory(Set<String> confirmed) async {
+    await setHistoryHidden(confirmed, true);
+  }
+
+  /// Journal-only visibility. Serialized with queue/trash writes; records and all
+  /// media/dedup protections survive hiding and app restart.
+  Future<bool> setHistoryHidden(Set<String> confirmed, bool hidden) async {
+    var changed = false;
+    final write = _journalTail.then((_) async {
+      if (_disposed) return;
+      final ids = _items.values
+          .where(
+            (item) =>
+                confirmed.contains(item.id) &&
+                item.canHideFromHistory &&
+                !itemBusy(item) &&
+                _hiddenHistory.contains(item.id) != hidden,
+          )
+          .map((item) => item.id)
+          .toList();
+      if (ids.isEmpty) return;
+      await _appendJournal(
+        '${jsonEncode({hidden ? 'hiddenHistory' : 'restoredHistory': ids})}\n',
+      );
+      if (hidden) {
+        _hiddenHistory.addAll(ids);
+      } else {
+        _hiddenHistory.removeAll(ids);
+      }
+      changed = true;
+      _notify();
+    });
+    _journalTail = write.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    try {
+      await write;
+    } on Object catch (failure) {
+      error = failure is StateError
+          ? failure.message
+          : 'Не удалось изменить историю. Попробуйте снова.';
+      _notify();
+    }
+    return changed;
+  }
 
   Future<DiagnosticReport?> diagnosticReport() async {
     await _journalTail;
@@ -624,7 +1370,7 @@ class LocalJobs extends ChangeNotifier {
 
   Future<Map<String, String?>> checkOriginals(List<LocalItem> selection) async {
     final results = <String, String?>{};
-    await _perform(() async {
+    await _fileAction(selection, () async {
       final available = <LocalItem>[];
       for (final item in selection.where((item) => item.canReviewOriginal)) {
         if (_isSavedCopy(item)) {
@@ -646,28 +1392,29 @@ class LocalJobs extends ChangeNotifier {
     return results;
   }
 
-  Future<void> trashOriginals(List<LocalItem> selection) => _perform(() async {
-    final confirmed = <LocalItem>[];
-    for (final item in selection.take(20)) {
-      final current = _items[item.id];
-      if (current == null ||
-          !current.canReviewOriginal ||
-          _isSavedCopy(current) ||
-          current.attempt != item.attempt ||
-          current.savedUri != item.savedUri) {
-        continue;
-      }
-      final pending = LocalItem({
-        ...current.data,
-        'originalState': 'pending',
-        'trashOperation': _newId(),
-        'originalIssue': null,
+  Future<void> trashOriginals(List<LocalItem> selection) =>
+      _fileAction(selection, () async {
+        final confirmed = <LocalItem>[];
+        for (final item in selection) {
+          final current = _items[item.id];
+          if (current == null ||
+              !current.canReviewOriginal ||
+              _isSavedCopy(current) ||
+              current.attempt != item.attempt ||
+              current.savedUri != item.savedUri) {
+            continue;
+          }
+          final pending = LocalItem({
+            ...current.data,
+            'originalState': 'pending',
+            'trashOperation': _newId(),
+            'originalIssue': null,
+          });
+          await _record(pending);
+          confirmed.add(pending);
+        }
+        await _finishTrash('trashOriginals', confirmed);
       });
-      await _record(pending);
-      confirmed.add(pending);
-    }
-    await _finishTrash('trashOriginals', confirmed);
-  });
 
   Future<void> _finishTrash(String method, List<LocalItem> pending) async {
     if (pending.isEmpty) return;
@@ -693,13 +1440,121 @@ class LocalJobs extends ChangeNotifier {
           'trashExpires': outcome?['expires'],
         }),
       );
+      if (outcome?['state'] == 'trashed') {
+        // Both result cards describe the same stable original. Only propagate
+        // a confirmed system outcome, never an identity guess or a denial.
+        for (final related
+            in items
+                .where(
+                  (other) =>
+                      other.id != item.id &&
+                      other.data['trashSource'] != null &&
+                      other.data['trashSource'] == item.data['trashSource'] &&
+                      other.sourceSha256 == item.sourceSha256,
+                )
+                .toList()) {
+          await _record(
+            LocalItem({
+              ...related.data,
+              'originalState': 'trashed',
+              'originalIssue': null,
+              'trashExpires': outcome?['expires'],
+            }),
+          );
+        }
+      }
     }
   }
+
+  Map<String, Object?> _copyTrashRequest(LocalItem item) => {
+    'id': item.id,
+    'operation': item.data['copyTrashOperation'],
+    'source': item.savedUri,
+    'target': item.savedUri,
+    'sourceHash': item.data['resultSha256'],
+    'copy': item.savedUri,
+    'copyHash': item.data['resultSha256'],
+    'copyOnly': true,
+    'lossConfirmed': true,
+  };
+
+  /// Caller has shown an explicit last-copy warning. Native rechecks the exact
+  /// owned output's hash and acquires its exclusive lease before the OS prompt.
+  Future<void> trashCopy(LocalItem item) => _fileAction([item], () async {
+    final current = _items[item.id];
+    if (current == null ||
+        !current.canTrashCopy ||
+        current.savedUri != item.savedUri ||
+        current.data['resultSha256'] != item.data['resultSha256']) {
+      return;
+    }
+    final pending = LocalItem({
+      ...current.data,
+      'copyTrashState': 'pending',
+      'copyTrashOperation': _newId(),
+      'copyTrashIssue': null,
+    });
+    await _record(pending);
+    await _finishCopyTrash('trashOriginals', pending);
+  });
+
+  Future<void> _finishCopyTrash(String method, LocalItem item) async {
+    Future<List<Object?>?> call(String name) =>
+        _channel.invokeListMethod<Object?>(name, {
+          'items': [_copyTrashRequest(item)],
+        });
+    List<Object?>? rows;
+    try {
+      rows = await call(method);
+    } on PlatformException {
+      rows = method == 'reconcileTrash' ? null : await call('reconcileTrash');
+    }
+    final outcome =
+        rows?.length == 1 &&
+            rows!.single is Map &&
+            (rows.single! as Map)['id'] == item.id
+        ? rows.single! as Map
+        : null;
+    final current = _items[item.id] ?? item;
+    await _recordAll([
+      for (final related in _items.values)
+        if (related.id == current.id ||
+            related.savedUri == current.savedUri &&
+                related.data['resultSha256'] == current.data['resultSha256'])
+          LocalItem({
+            ...related.data,
+            'copyTrashState': outcome?['state'] ?? 'uncertain',
+            'copyTrashIssue': outcome?['reason'],
+            'copyTrashExpires': outcome?['expires'],
+          }),
+    ]);
+  }
+
+  /// Explicit read-only reconciliation of an earlier system trash operation.
+  /// Does not issue a new prompt or restore/delete a media file.
+  Future<void> reconcileSavedTrash(LocalItem item) =>
+      _fileAction([item], () async {
+        var current = _items[item.id];
+        if (current == null || current.phase != LocalPhase.saved) return;
+        if (current.originalState == 'trashed' ||
+            current.originalState == 'uncertain') {
+          await _finishTrash('reconcileTrash', [current]);
+        }
+        current = _items[item.id];
+        if (current != null &&
+            (current.copyTrashState == 'trashed' ||
+                current.copyTrashState == 'uncertain')) {
+          await _finishCopyTrash('reconcileTrash', current);
+        }
+      });
 
   bool _isSavedCopy(LocalItem item) {
     final target = item.data['trashSource'];
     return target is String &&
-        _items.values.any((other) => other.savedUri == target);
+        _items.values.any(
+          (other) =>
+              other.savedUri == target && other.copyTrashState != 'trashed',
+        );
   }
 
   Future<List<Map<String, Object?>>> _trashCall(
@@ -718,31 +1573,112 @@ class LocalJobs extends ChangeNotifier {
   }
 
   static String originalReason(String? code) => switch (code) {
+    'access' => 'Android не предоставил доступ. Выберите файл заново и подтвердите системный запрос.',
+    'source_trashed' => 'Оригинал уже в системной корзине.',
+    'copy_trashed' => 'Эта сжатая копия уже в системной корзине.',
     'copy_unavailable' => 'Сохранённая копия недоступна или изменилась.',
     'source_changed' ||
     'source_unavailable' => 'Исходник изменился или больше недоступен.',
     'duplicate_source' =>
       'Две записи относятся к одному исходнику. Выберите одну.',
     'used_as_copy' => 'Этот файл служит сохранённой копией другого задания.',
+    'file_in_use' => 'Этот файл сейчас используется. Остальные файлы можно обработать отдельно.',
     'trash_android_version' => 'Корзина из приложения доступна с Android 11. Управляйте оригиналом в галерее или файловом менеджере.',
     'unsupported_source' => 'Android не подтвердил запись оригинала в галерее. Управляйте им в приложении, из которого выбрали файл.',
     _ => 'Не удалось подтвердить доступ к оригиналу и копии.',
   };
 
-  Future<void> select() => _perform(() async {
+  Future<void> select() => _selectionAction(() async {
     _requireJournal();
     final selected = await _channel.invokeListMethod<Object?>('pick');
     if (selected == null || selected.isEmpty) return;
-    final pending = selected.take(20).map(_selectedItem).toList();
+    await _addSelected(selected);
+  });
+
+  /// The catalog re-resolves explicit selections before entering the same
+  /// durable, content-validating staging path as Android's system picker.
+  Future<void> selectCatalog(
+    List<String> uris, {
+    Map<String, String> names = const {},
+  }) => _selectionAction(() async {
+    _requireJournal();
+    final selected = await resolveCatalogSelection(
+      _channel,
+      uris,
+      cancelled: () => _shouldStop || _selectionCancelled,
+    );
+    await _addSelected([
+      for (final row in selected)
+        {...row, 'name': ?names[row['uri']] ?? row['name']},
+    ]);
+  });
+
+  Future<void> _addSelected(List<Object?> selected) async {
+    if (_disposed) return;
+    if (selected.any((row) => row is! Map || row['uri'] is! String)) {
+      throw const FormatException(
+        'Android вернул некорректный список файлов. Выберите файлы заново.',
+      );
+    }
+    final seen = <String>{};
+    final pending = selected
+        .where(
+          (row) =>
+              row is Map &&
+              row['uri'] is String &&
+              seen.add(row['uri'] as String),
+        )
+        .map(_selectedItem)
+        .toList();
+    _selectionIds.addAll(pending.map((item) => item.id));
     await _recordAll(pending);
     for (final item in pending) {
-      if (_shouldStop) break;
-      await _work(item, () => _stage(item));
+      if (_disposed || _selectionCancelled) break;
+      if (item.data['resolveError'] case final String message) {
+        await _record(
+          item.transition(LocalPhase.failed, {
+            'failedAt': 'checking',
+            'error': message,
+            'errorCode': item.data['resolveErrorCode'],
+          }),
+        );
+        continue;
+      }
+      await _fileAction(
+        [item],
+        () => _stage(item, activate: false),
+        recordFailure: true,
+      );
     }
-    if (selected.length > 20) {
-      error = 'За один выбор можно добавить до 20 файлов';
+  }
+
+  Future<void> cancelSelection() async {
+    if (!canCancelSelection) return;
+    _selectionCancelled = true;
+    final pending = [
+      for (final id in _selectionIds)
+        if (_items[id] case final item?)
+          if (item.phase == LocalPhase.checking ||
+              item.phase == LocalPhase.ready)
+            item.transition(LocalPhase.cancelled),
+    ];
+    final active = pending
+        .where((item) => _fileActions.contains(item.id))
+        .toList();
+    // Journal first; cancellation never affects the active FIFO head.
+    var durable = false;
+    try {
+      await _recordAll(pending, release: false);
+      durable = true;
+      for (final item in active) {
+        await _channel.invokeMethod<void>('cancel', {'id': item.id});
+      }
+    } on Object catch (failure) {
+      if (!durable) _selectionCancelled = false;
+      error = _failureText(failure);
     }
-  });
+    _notify();
+  }
 
   static LocalItem _selectedItem(Object? row) {
     final source = (row! as Map).cast<String, Object?>();
@@ -750,9 +1686,13 @@ class LocalJobs extends ChangeNotifier {
       'id': _newId(),
       'phase': LocalPhase.checking.name,
       'uri': source['uri'],
-      'name': source['name'],
+      'name': source['name'] is String ? source['name'] : 'Файл недоступен',
       'mime': source['mime'],
       'sourceBytes': source['bytes'],
+      'modified': source['modified'],
+      if (source['error'] is String) 'resolveError': source['error'],
+      if (source['errorCode'] is String)
+        'resolveErrorCode': source['errorCode'],
     });
   }
 
@@ -803,121 +1743,273 @@ class LocalJobs extends ChangeNotifier {
     required bool photoCompact,
     required bool videoCompact,
     Set<String>? expectedReadyIds,
+    Map<String, String> colorConversions = const {},
     required bool keepPhotoMetadata,
+    bool keepVideoMetadata = true,
+    bool copyBeforeCompression = false,
+    bool waitForCompletion = true,
     bool onComputer = false,
     GalleryDestination photoDestination = GalleryDestination.photos,
     GalleryDestination videoDestination = GalleryDestination.videos,
-  }) => _perform(() async {
-    final peer = _peer;
-    if (onComputer && peer == null) {
-      throw StateError('Сначала подключите компьютер');
+  }) async {
+    if (!canEnqueue) return;
+    _startingBatch = true;
+    if (!_queueRunning) {
+      _stopRequested = false;
+      _backgroundReason = null;
     }
-    final ready = items
-        .where((item) => item.phase == LocalPhase.ready)
-        .toList();
-    if (expectedReadyIds != null &&
-        !setEquals(expectedReadyIds, ready.map((item) => item.id).toSet())) {
-      throw StateError('Состав пакета изменился. Откройте сводку заново.');
-    }
-    if (ready.isEmpty) return;
-    if (onComputer &&
-        keepPhotoMetadata &&
-        ready.any((item) => item.mime == 'image/jpeg')) {
-      throw StateError(
-        'Текущий профиль ПК требует удалить дату и геометку JPEG',
-      );
-    }
-    for (final item in ready) {
-      final target = item.mime == 'image/jpeg'
-          ? photoDestination
-          : videoDestination;
-      try {
-        target.validateFor(item.mime!);
-        await _channel.invokeMethod<void>('checkDestination', {
-          'mime': item.mime,
-          'destination': target.toJson(),
-        });
-      } on FormatException {
-        throw StateError('Выберите допустимое место сохранения.');
-      } on PlatformException catch (failure) {
+    error = null;
+    _notify();
+    var appended = false;
+    try {
+      final peer = _peer;
+      if (onComputer && peer == null) {
+        throw StateError('Сначала подключите компьютер');
+      }
+      var ready = items
+          .where((item) => item.phase == LocalPhase.ready)
+          .toList();
+      if (expectedReadyIds != null &&
+          !setEquals(expectedReadyIds, ready.map((item) => item.id).toSet())) {
+        throw StateError('Состав пакета изменился. Откройте сводку заново.');
+      }
+      if (ready.isEmpty) return;
+      if (ready.any(itemBusy)) {
         throw StateError(
-          '${item.name}\n${failure.message ?? 'Место сохранения недоступно.'}',
+          'Дождитесь проверки выбранного файла. Остальная очередь продолжает работать.',
         );
       }
-      if (_shouldStop) return;
-    }
-    if (!onComputer) {
-      for (final item in ready.where((item) => item.mime == 'video/mp4')) {
+      _startingIds.addAll(ready.map((item) => item.id));
+      final rejected = <LocalItem>[];
+      Map<String, Object?> settingsFor(LocalItem item) => {
+        'queueConfigured': true,
+        'compact': item.mime == 'image/jpeg' ? photoCompact : videoCompact,
+        'keepPhotoMetadata': item.mime == 'image/jpeg' && keepPhotoMetadata,
+        'keepVideoMetadata': item.mime == 'video/mp4' && keepVideoMetadata,
+        'colorConversion': ?colorConversions[item.id],
+        'copyBeforeCompression': copyBeforeCompression,
+        'preparationPlanned': item.data['sourceMode'] == 'pending',
+        'destination':
+            (item.mime == 'image/jpeg' ? photoDestination : videoDestination)
+                .toJson(),
+        if (onComputer) 'peerKey': _key(peer!),
+      };
+      LocalItem reject(LocalItem item, String message, String code) =>
+          item.transition(LocalPhase.failed, {
+            ...settingsFor(item),
+            'failedAt': 'preflight',
+            'error': message,
+            'errorCode': diagnosticReason(code),
+          });
+      for (final item in ready.where(
+        (item) => item.data['requiresWorkingCopy'] == true,
+      )) {
+        rejected.add(
+          reject(
+            item,
+            'Для этого источника требуется рабочая копия. Подтвердите её отдельно в параметрах файла.',
+            'working_copy_required',
+          ),
+        );
+      }
+      ready = ready
+          .where((item) => item.data['requiresWorkingCopy'] != true)
+          .toList();
+      if (onComputer) {
+        for (final item in ready.where(
+          (item) =>
+              item.mime == 'image/jpeg' ? keepPhotoMetadata : keepVideoMetadata,
+        )) {
+          rejected.add(
+            reject(
+              item,
+              'Профиль ПК пока не сохраняет дату съёмки и GPS. Выберите телефон или явно отключите сохранение метаданных для этого файла.',
+              'metadata_unsupported',
+            ),
+          );
+        }
+        ready = ready
+            .where((item) => !rejected.any((row) => row.id == item.id))
+            .toList();
+      }
+      for (final item in ready) {
+        final target = item.mime == 'image/jpeg'
+            ? photoDestination
+            : videoDestination;
         try {
-          await _channel.invokeMethod<void>('checkLocalVideo', {'id': item.id});
+          target.validateFor(item.mime!);
+          await _channel.invokeMethod<void>('checkDestination', {
+            'mime': item.mime,
+            'destination': target.toJson(),
+          });
+        } on FormatException {
+          throw StateError('Выберите допустимое место сохранения.');
         } on PlatformException catch (failure) {
           throw StateError(
-            '${item.name}\n${failure.message ?? 'Кодер телефона недоступен'}',
+            '${item.name}\n${failure.message ?? 'Место сохранения недоступно.'}',
           );
         }
         if (_shouldStop) return;
       }
-    }
-    await _foreground(local: !onComputer, remote: onComputer, () async {
-      if (onComputer) {
-        final client = CompanionClient(peer!);
-        _connection = client;
-        try {
-          final capabilities = await client.capabilities();
-          for (final item in ready) {
-            try {
-              CompanionClient.checkInput(
-                capabilities,
-                mime: item.mime,
-                profile:
-                    (item.mime == 'image/jpeg' ? photoCompact : videoCompact)
-                    ? 'compact'
-                    : 'quality',
-                hasAudio: item.hasAudio,
-                bytes: item.sourceBytes,
-              );
-            } on CompanionError catch (failure) {
-              throw StateError('${item.name}\n${_remoteMessage(failure)}');
-            }
+      if (!onComputer) {
+        for (final item in ready.where((item) => item.mime == 'video/mp4')) {
+          try {
+            await _channel.invokeMethod<void>('checkLocalVideo', {
+              'id': item.id,
+              'colorConversion': ?colorConversions[item.id],
+            });
+          } on PlatformException catch (failure) {
+            if (_shouldStop) return;
+            rejected.add(
+              reject(
+                item,
+                failure.message ?? 'Не удалось проверить кодер для этого файла. Повторите проверку.',
+                failure.code,
+              ),
+            );
           }
-        } on CompanionError catch (failure) {
-          throw StateError(_remoteMessage(failure));
-        } on IOException {
-          throw StateError(
-            'Компьютер недоступен. Проверьте сеть и включите приём.',
-          );
-        } on TimeoutException {
-          throw StateError(
-            'Компьютер не ответил. Проверьте сеть и включите приём.',
-          );
-        } finally {
-          client.close();
-          _connection = null;
+          if (_shouldStop) return;
         }
       }
-      if (_shouldStop) return;
-      final queued = [
-        for (final item in ready)
-          item.transition(LocalPhase.queued, {
-            'compact': item.mime == 'image/jpeg' ? photoCompact : videoCompact,
-            'keepPhotoMetadata': item.mime == 'image/jpeg' && keepPhotoMetadata,
-            'destination':
-                (item.mime == 'image/jpeg'
-                        ? photoDestination
-                        : videoDestination)
-                    .toJson(),
-            if (onComputer) 'peerKey': _key(peer!),
-          }),
-      ];
-      await _recordAll(queued);
-      await _runQueue(queued);
-    });
-  });
+      ready = ready
+          .where((item) => !rejected.any((row) => row.id == item.id))
+          .toList();
+      Future<void> enqueue() async {
+        if (onComputer && ready.isNotEmpty) {
+          final client = CompanionClient(peer!);
+          _connection = client;
+          try {
+            final capabilities = await client.capabilities();
+            _rememberRemoteProfile(peer, capabilities);
+            for (final item in ready) {
+              final source = item.sourceMedia;
+              if ((source?.text('container') ?? 'MP4') != 'MP4' ||
+                  source?.text('colorConversion') != null) {
+                rejected.add(
+                  reject(
+                    item,
+                    'Компьютерный маршрут принимает обычный SDR MP4. Обработайте этот файл на телефоне.',
+                    'unsupported_media',
+                  ),
+                );
+                continue;
+              }
+              try {
+                CompanionClient.checkInput(
+                  capabilities,
+                  mime: item.mime,
+                  profile:
+                      (item.mime == 'image/jpeg' ? photoCompact : videoCompact)
+                      ? 'compact'
+                      : 'quality',
+                  hasAudio: item.hasAudio,
+                  bytes: item.sourceBytes,
+                  videoCodec: item.sourceMedia?.text('videoCodec'),
+                  audioCodec: item.sourceMedia?.text('audioCodec'),
+                  videoTargetKbps: item.videoTarget(
+                    compact: videoCompact,
+                    onComputer: true,
+                  ),
+                );
+              } on CompanionError catch (failure) {
+                rejected.add(
+                  reject(item, _remoteMessage(failure), failure.code),
+                );
+              }
+            }
+          } on CompanionError catch (failure) {
+            throw StateError(_remoteMessage(failure));
+          } on IOException {
+            throw StateError(
+              'Компьютер недоступен. Проверьте сеть и включите приём.',
+            );
+          } on TimeoutException {
+            throw StateError(
+              'Компьютер не ответил. Проверьте сеть и включите приём.',
+            );
+          } finally {
+            client.close();
+            _connection = null;
+          }
+        }
+        if (_shouldStop) return;
+        ready = ready
+            .where((item) => !rejected.any((row) => row.id == item.id))
+            .toList();
+        final queued = [
+          for (final item in ready)
+            item.transition(LocalPhase.queued, {
+              'queueConfigured': true,
+              'retryPending': false,
+              'compact': item.mime == 'image/jpeg'
+                  ? photoCompact
+                  : videoCompact,
+              'keepPhotoMetadata':
+                  item.mime == 'image/jpeg' && keepPhotoMetadata,
+              'keepVideoMetadata':
+                  item.mime == 'video/mp4' && keepVideoMetadata,
+              'colorConversion': ?colorConversions[item.id],
+              'copyBeforeCompression': copyBeforeCompression,
+              'preparationPlanned': item.data['sourceMode'] == 'pending',
+              if (onComputer && item.mime == 'video/mp4')
+                'videoTargetKbps': item.videoTarget(
+                  compact: videoCompact,
+                  onComputer: true,
+                ),
+              'destination':
+                  (item.mime == 'image/jpeg'
+                          ? photoDestination
+                          : videoDestination)
+                      .toJson(),
+              if (onComputer) 'peerKey': _key(peer!),
+            }),
+        ];
+        var order = items.fold<int>(
+          0,
+          (max, item) => (item.data['queueOrder'] as int? ?? 0) > max
+              ? item.data['queueOrder'] as int
+              : max,
+        );
+        final ordered = [
+          for (final job in queued)
+            LocalItem({...job.data, 'queueOrder': ++order}),
+        ];
+        await _recordAll([...rejected, ...ordered]);
+        if (ordered.isEmpty) return;
+        if (!_queueRunning && _queueIds.isEmpty && _queuePump == null) {
+          _sessionIds.clear();
+        }
+        _sessionIds.addAll(ordered.map((job) => job.id));
+        _queueIds.addAll(ordered.map((job) => job.id));
+        appended = true;
+      }
+
+      await enqueue();
+    } on Object catch (failure) {
+      error = _failureText(failure);
+    } finally {
+      _startingBatch = false;
+      _startingIds.clear();
+      _notify();
+    }
+    if (!appended) return;
+    _ensureQueuePump();
+    if (waitForCompletion) {
+      while (_queuePump != null) {
+        await _queuePump;
+      }
+    }
+  }
 
   Future<void> resume() => _perform(() async {
-    final pending = items
-        .where((item) => item.interrupted || item.receiptPending)
-        .toList();
+    _queuePaused = false;
+    final pending =
+        items.where((item) => item.interrupted || item.receiptPending).toList()
+          ..sort(
+            (a, b) => (a.data['queueOrder'] as int? ?? 0).compareTo(
+              b.data['queueOrder'] as int? ?? 0,
+            ),
+          );
     if (pending.isEmpty) return;
     await _foreground(
       local: pending.any((item) => !item.remote),
@@ -936,7 +2028,10 @@ class LocalJobs extends ChangeNotifier {
         for (final item in pending) {
           if (item.phase == LocalPhase.cancelPending) continue;
           if (_shouldStop) break;
-          if (item.phase == LocalPhase.publishing) {
+          if (item.phase == LocalPhase.queued &&
+              item.data['retryPending'] == true) {
+            await _work(item, () => _retryFailed(item));
+          } else if (item.phase == LocalPhase.publishing) {
             await _work(item, () => _publish(item));
           } else if (item.phase == LocalPhase.saved) {
             await _work(item, () => _sendReceipt(item));
@@ -952,37 +2047,106 @@ class LocalJobs extends ChangeNotifier {
     );
   });
 
-  Future<void> retry(LocalItem item) => _perform(() async {
+  Future<void> retry(
+    LocalItem item, {
+    bool waitForCompletion = true,
+    bool discardMetadata = false,
+  }) async {
     final job = _items[item.id];
     if (job == null ||
         job.phase != LocalPhase.failed ||
-        job.needsSourceSelection) {
+        job.needsSourceSelection ||
+        itemBusy(job)) {
       return;
     }
-    await _foreground(local: !job.remote, remote: job.remote, () async {
-      if (job.data['publicationInvalid'] == true) {
-        await _work(job, () => _retryInvalidPublication(job));
-      } else if (job.data['resultSha256'] != null &&
-          job.data['failedAt'] == 'publishing') {
-        await _work(job, () => _publish(job));
-      } else if (job.remote) {
-        await _work(job, () async {
-          if (const {
-            'result_corrupt',
-            'video_audio_changed',
-          }.contains(job.data['errorCode'])) {
-            await _cancelDamagedAttempt(job);
-          }
-          if (_shouldStop) return;
-          await _remote(job.transition(LocalPhase.queued, {'attempt': null}));
-        });
-      } else if (job.data['sourceSha256'] != null) {
-        await _work(job, () => _encode(job));
-      } else {
-        await _work(job, () => _stage(job));
+    if (job.selectionFailure) {
+      await _fileAction(
+        [job],
+        () => _stage(job, activate: false),
+        recordFailure: true,
+      );
+      return;
+    }
+    if (!canEnqueue) return;
+    _startingBatch = true;
+    _startingIds.add(job.id);
+    var appended = false;
+    try {
+      if (!_queueRunning) {
+        _stopRequested = false;
+        _backgroundReason = null;
       }
-    });
-  });
+      final order = items.fold<int>(
+        0,
+        (max, row) => (row.data['queueOrder'] as int? ?? 0) > max
+            ? row.data['queueOrder'] as int
+            : max,
+      );
+      final queued = job.transition(LocalPhase.queued, {
+        'retryPending': true,
+        'retryErrorCode': job.data['errorCode'],
+        'queueOrder': order + 1,
+        if (discardMetadata &&
+            const {
+              'metadata_access',
+              'metadata_changed',
+              'metadata_unsupported',
+            }.contains(job.data['errorCode'])) ...{
+          if (job.mime == 'video/mp4') 'keepVideoMetadata': false,
+          if (job.mime == 'image/jpeg') 'keepPhotoMetadata': false,
+          'metadataDecision': 'explicit-discard',
+        },
+      });
+      await _record(queued);
+      _queueIds.add(job.id);
+      _sessionIds.add(job.id);
+      appended = true;
+    } on Object catch (failure) {
+      error = _failureText(failure);
+    } finally {
+      _startingBatch = false;
+      _startingIds.remove(job.id);
+      _notify();
+    }
+    if (!appended) return;
+    _ensureQueuePump();
+    if (waitForCompletion) {
+      while (_queuePump != null) {
+        await _queuePump;
+      }
+    }
+  }
+
+  Future<void> _retryFailed(LocalItem job) async {
+    if (!job.remote &&
+        job.mime == 'video/mp4' &&
+        job.data['failedAt'] == 'preflight') {
+      await _channel.invokeMethod<void>('checkLocalVideo', {
+        'id': job.id,
+        'colorConversion': ?job.colorConversion,
+      });
+    }
+    if (job.data['publicationInvalid'] == true) {
+      await _retryInvalidPublication(job);
+    } else if (job.data['resultSha256'] != null &&
+        job.data['failedAt'] == 'publishing') {
+      await _publish(job);
+    } else if (job.remote) {
+      if (const {
+        'result_corrupt',
+        'video_audio_changed',
+      }.contains(job.data['retryErrorCode'])) {
+        await _cancelDamagedAttempt(job);
+      }
+      if (_shouldStop) return;
+      await _remote(job.transition(LocalPhase.queued, {'attempt': null}));
+    } else if (job.data['sourceSha256'] != null ||
+        job.data['queueConfigured'] == true) {
+      await _encode(job);
+    } else {
+      await _stage(job);
+    }
+  }
 
   Future<void> changeDestination(
     LocalItem item,
@@ -1037,6 +2201,8 @@ class LocalJobs extends ChangeNotifier {
           'sourceSha256': item.sourceSha256,
           'countFrames': !item.remote,
           'keepPhotoMetadata': !item.remote && item.keepPhotoMetadata,
+          'keepVideoMetadata': !item.remote && item.keepVideoMetadata,
+          'colorConversion': ?item.colorConversion,
         },
     });
     final LocalItem next;
@@ -1114,7 +2280,7 @@ class LocalJobs extends ChangeNotifier {
     }
   }
 
-  Future<void> exclude(LocalItem item) => _perform(() async {
+  Future<void> exclude(LocalItem item) => _fileAction([item], () async {
     final job = _items[item.id];
     if (job != null && job.canExclude) {
       await _record(job._excludeFromSelection());
@@ -1139,31 +2305,51 @@ class LocalJobs extends ChangeNotifier {
     }
   });
 
-  Future<void> cancelItem(LocalItem item) => _perform(() async {
-    final job = _items[item.id];
-    if (job != null &&
-        job.recoverablePublication &&
-        job.attempt == item.attempt) {
-      await _foreground(local: !job.remote, remote: job.remote, () async {
-        await _work(job, () async {
-          await _channel.invokeMethod<void>('cancelPublication', {
-            'id': job.id,
-            'attempt': job.attempt,
-          });
-          await _publish(job);
-        });
+  Future<void> cancelItem(LocalItem item) async {
+    final current = _items[item.id];
+    if (current?.phase == LocalPhase.queued &&
+        current!.attempt == null &&
+        !itemBusy(current)) {
+      final index = _queueIds.indexOf(item.id);
+      _queueIds.remove(item.id);
+      await _fileAction([item], () async {
+        try {
+          await _record(current.transition(LocalPhase.cancelled));
+        } catch (_) {
+          if (index >= 0) {
+            _queueIds.insert(index.clamp(0, _queueIds.length), item.id);
+          }
+          rethrow;
+        }
       });
       return;
     }
-    if (job == null || !job.canCancelItem || job.attempt != item.attempt) {
-      return;
-    }
-    if (job.remote && job.attempt != null) {
-      await _work(job, () => _cancelRemote(job));
-    } else {
-      await _record(job.transition(LocalPhase.cancelled));
-    }
-  });
+    await _perform(() async {
+      final job = _items[item.id];
+      if (job != null &&
+          job.recoverablePublication &&
+          job.attempt == item.attempt) {
+        await _foreground(local: !job.remote, remote: job.remote, () async {
+          await _work(job, () async {
+            await _channel.invokeMethod<void>('cancelPublication', {
+              'id': job.id,
+              'attempt': job.attempt,
+            });
+            await _publish(job);
+          });
+        });
+        return;
+      }
+      if (job == null || !job.canCancelItem || job.attempt != item.attempt) {
+        return;
+      }
+      if (job.remote && job.attempt != null) {
+        await _work(job, () => _cancelRemote(job));
+      } else {
+        await _record(job.transition(LocalPhase.cancelled));
+      }
+    });
+  }
 
   Future<void> cancel() async {
     final active = _active;
@@ -1198,6 +2384,7 @@ class LocalJobs extends ChangeNotifier {
         });
       }
       await intent;
+      _queueIds.clear();
       if (!active.remote && active.canCancelItem) {
         await _channel.invokeMethod<void>('cancel', {
           'id': active.id,
@@ -1216,7 +2403,7 @@ class LocalJobs extends ChangeNotifier {
   }
 
   Future<void> open(LocalItem item, {required bool original}) =>
-      _perform(() async {
+      _fileAction([item], () async {
         final mime = item.mime;
         if (mime == null) return;
         final uri = original ? item.uri : await _resultUri(item);
@@ -1232,6 +2419,51 @@ class LocalJobs extends ChangeNotifier {
         }
         await _channel.invokeMethod<void>('open', {'uri': uri, 'mime': mime});
       });
+
+  Future<List<ViewerSource>> viewerSources(
+    LocalItem item, {
+    bool original = true,
+    bool copy = false,
+  }) async {
+    final result = <ViewerSource>[];
+    await _fileAction([item], () async {
+      final current = _items[item.id];
+      if (current == null || current.mime == null) return;
+      if (original) {
+        final snapshot =
+            current.phase != LocalPhase.saved &&
+                current.data['usesWorkingCopy'] == true
+            ? current.data['sourcePreviewUri'] as String?
+            : null;
+        result.add(
+          ViewerSource(
+            uri: snapshot ?? current.uri,
+            mime: current.mime!,
+            label: snapshot == null ? 'Оригинал' : 'Рабочая копия',
+            sha256: current.sourceSha256,
+            external: snapshot == null
+                ? () => open(current, original: true)
+                : null,
+          ),
+        );
+      }
+      if (copy) {
+        final uri = await _resultUri(current);
+        if (uri != null) {
+          result.add(
+            ViewerSource(
+              uri: uri,
+              mime: current.mime!,
+              label: 'Копия',
+              sha256: current.data['resultSha256'] as String?,
+              external: () => open(current, original: false),
+            ),
+          );
+        }
+      }
+    });
+    return result;
+  }
 
   Future<String?> _resultUri(LocalItem item) async {
     return switch (item.phase) {
@@ -1249,7 +2481,7 @@ class LocalJobs extends ChangeNotifier {
   ) async {
     Uint8List? original;
     Uint8List? copy;
-    await _perform(() async {
+    await _fileAction([item], () async {
       final photo = _items[item.id];
       if (photo == null || photo.mime != 'image/jpeg') return;
       if (photo.originalState != 'trashed') {
@@ -1279,29 +2511,110 @@ class LocalJobs extends ChangeNotifier {
     }
   }
 
-  Future<void> _runQueue(List<LocalItem> queue) async {
-    for (final item in queue) {
-      if (_shouldStop) break;
-      if (item.remote) {
-        await _work(item, () => _remote(item));
-      } else {
-        await _work(item, () => _encode(item));
+  void _ensureQueuePump() {
+    if (_queuePump != null ||
+        _queueIds.isEmpty ||
+        _disposed ||
+        _queuePaused ||
+        busy ||
+        _startingBatch ||
+        _selecting) {
+      return;
+    }
+    final future = _perform(() async {
+      _queueRunning = true;
+      try {
+        final pending = _queueIds
+            .map((id) => _items[id])
+            .whereType<LocalItem>();
+        await _foreground(
+          local: pending.any((job) => !job.remote),
+          remote: pending.any((job) => job.remote),
+          _runQueue,
+        );
+      } finally {
+        _queueRunning = false;
+      }
+    });
+    _queuePump = future;
+    void finished() {
+      if (identical(_queuePump, future)) _queuePump = null;
+      if (!_shouldStop && !_queuePaused) _ensureQueuePump();
+    }
+
+    unawaited(
+      future.then<void>(
+        (_) => finished(),
+        onError: (Object _, StackTrace _) => finished(),
+      ),
+    );
+  }
+
+  Future<void> _runQueue() async {
+    while (_queueIds.isNotEmpty && !_shouldStop) {
+      final id = _queueIds.removeAt(0);
+      final item = _items[id];
+      if (item == null || item.phase != LocalPhase.queued) continue;
+      _dispatchingId = id;
+      try {
+        if ((item.remote && !_foregroundRemote) ||
+            (!item.remote && !_foregroundLocal)) {
+          final promoted = await _channel.invokeMethod<bool>(
+            'extendForegroundWork',
+            {'local': !item.remote, 'remote': item.remote},
+          );
+          _foregroundLocal |= !item.remote;
+          _foregroundRemote |= item.remote;
+          if (promoted != true) {
+            error = 'Фоновая работа недоступна. Оставьте очередь открытой.';
+          }
+        }
+        if (item.data['retryPending'] == true) {
+          await _work(item, () => _retryFailed(item));
+        } else if (item.remote) {
+          await _work(item, () => _remote(item));
+        } else {
+          await _work(item, () => _encode(item));
+        }
+      } on Object {
+        _queuePaused = true;
+        _queueIds.insert(0, id);
+        rethrow;
+      } finally {
+        _dispatchingId = null;
       }
     }
   }
 
-  Future<void> _stage(LocalItem item) async {
+  Future<void> _stage(LocalItem item, {bool activate = true}) async {
     final job = item.transition(LocalPhase.checking);
-    _active = job;
+    if (activate) _active = job;
     await _record(job);
-    if (_shouldStop) return;
-    final details = await _call('stage', {'id': item.id, 'uri': item.uri});
-    if (_shouldStop) return;
+    if (_disposed || (activate && _shouldStop)) return;
+    final light = item.sourceSha256 == null;
+    final details = await _call(light ? 'prepareMetadata' : 'stage', {
+      'id': item.id,
+      'uri': item.uri,
+    });
+    if (_disposed ||
+        _items[item.id]?.phase == LocalPhase.cancelled ||
+        (activate && _shouldStop)) {
+      return;
+    }
     await _record(
       job.transition(LocalPhase.ready, {
         'mime': details['mime'],
         'sourceBytes': details['bytes'],
         'sourceSha256': details['sha256'],
+        'sourceMode': light ? 'pending' : 'copy',
+        'sourcePrepared': !light,
+        'sourceKey': details['sourceKey'],
+        'sourceRevision': details['sourceRevision'],
+        'requiresWorkingCopy': details['requiresWorkingCopy'] == true,
+        'usesWorkingCopy': details['usesWorkingCopy'] == true,
+        'sourcePreviewUri': details['sourcePreviewUri'],
+        'plannedVideoKbps': details['plannedVideoKbps'],
+        'sourceTimings': details['timings'],
         'trashSource': details['trashSource'],
         'sourceMedia': MediaFacts.capture(details['media']),
         'width': details['width'],
@@ -1312,6 +2625,8 @@ class LocalJobs extends ChangeNotifier {
   }
 
   Future<void> _encode(LocalItem item) async {
+    item = await _prepareInput(item);
+    if (_shouldStop || _items[item.id]?.phase == LocalPhase.cancelled) return;
     final stale = item.attempt;
     if (stale != null) {
       await _channel.invokeMethod<void>('discard', {
@@ -1323,6 +2638,8 @@ class LocalJobs extends ChangeNotifier {
     final attempt = _newId();
     final job = item.transition(LocalPhase.encoding, {
       'attempt': attempt,
+      'codecBackend': null,
+      'softwareFallback': false,
       'resultSha256': null,
       'outputBytes': null,
     });
@@ -1330,13 +2647,19 @@ class LocalJobs extends ChangeNotifier {
     await _record(job);
     if (_shouldStop) return;
     progress = null;
-    final details = await _call('encode', {
-      'id': job.id,
-      'attempt': attempt,
-      'sourceSha256': job.data['sourceSha256'],
-      'compact': job.compact,
-      'keepPhotoMetadata': job.keepPhotoMetadata,
-    });
+    final details = await _timed(
+      job,
+      'compress',
+      () => _call('encode', {
+        'id': job.id,
+        'attempt': attempt,
+        'sourceSha256': job.data['sourceSha256'],
+        'compact': job.compact,
+        'keepPhotoMetadata': job.keepPhotoMetadata,
+        'keepVideoMetadata': job.keepVideoMetadata,
+        'colorConversion': ?job.colorConversion,
+      }),
+    );
     final verified = job.transition(
       details['smaller'] == true ? LocalPhase.publishing : LocalPhase.review,
       {
@@ -1349,6 +2672,10 @@ class LocalJobs extends ChangeNotifier {
         'outputMedia': MediaFacts.capture(details['media']),
         'outputHasDate': details['hasDate'],
         'outputHasLocation': details['hasLocation'],
+        'captureMetadataVerified': details['captureMetadataVerified'],
+        'codecBackend': details['codecBackend'],
+        'softwareFallback': details['softwareFallback'] == true,
+        if (details['avcFallback'] == true) 'avcFallback': true,
       },
     );
     if (_shouldStop) return;
@@ -1358,6 +2685,123 @@ class LocalJobs extends ChangeNotifier {
       await _record(verified);
     }
   }
+
+  Future<LocalItem> _prepareInput(LocalItem item, {bool? copy}) async {
+    if (item.data['sourceMode'] != 'pending' && copy != true) return item;
+    final details = await _timed(
+      item,
+      'prepare',
+      () => _call('prepareUse', {
+        'id': item.id,
+        'copy': copy ?? item.data['copyBeforeCompression'] == true,
+        'preserveMetadata': item.mime == 'image/jpeg'
+            ? item.keepPhotoMetadata
+            : item.keepVideoMetadata,
+      }),
+    );
+    if (_disposed || _items[item.id]?.phase == LocalPhase.cancelled) {
+      return _items[item.id] ?? item;
+    }
+    final prepared = LocalItem({
+      ...item.data,
+      'sourceSha256': details['sha256'],
+      'sourceBytes': details['bytes'],
+      'mime': details['mime'],
+      'width': details['width'],
+      'height': details['height'],
+      'hasAudio': details['hasAudio'],
+      'sourceMode': details['sourceMode'],
+      'sourcePrepared': true,
+      'requiresWorkingCopy': false,
+      'usesWorkingCopy': details['usesWorkingCopy'] == true,
+      'sourcePreviewUri': details['sourcePreviewUri'],
+      'sourceMedia': MediaFacts.capture(details['media']),
+      'trashSource': details['trashSource'],
+      'sourceTimings': details['timings'],
+    });
+    await _record(prepared);
+    return prepared;
+  }
+
+  Future<void> prepareWorkingCopy(LocalItem item) => _fileAction(
+    [item],
+    () async {
+      final current = _items[item.id];
+      if (current == null || current.phase != LocalPhase.ready) return;
+      _copying.add(item.id);
+      _copyCancelled.remove(item.id);
+      try {
+        await _record(
+          current.transition(LocalPhase.checking, {
+            'checkingKind': 'workingCopy',
+          }),
+        );
+        await _foreground(
+          () async {
+            if (_copyCancelled.contains(item.id)) {
+              throw PlatformException(code: 'cancelled');
+            }
+            final input = await _prepareInput(_items[item.id]!, copy: true);
+            await _record(
+              input.transition(LocalPhase.ready, {'checkingKind': null}),
+            );
+          },
+          local: true,
+          remote: false,
+          drainQueue: false,
+        );
+      } on PlatformException catch (failure) {
+        if (failure.code != 'cancelled') rethrow;
+        await _record(current.transition(LocalPhase.ready));
+      } finally {
+        _copying.remove(item.id);
+        _copyCancelled.remove(item.id);
+        final latest = _items[item.id];
+        if (latest?.phase == LocalPhase.checking) {
+          await _record(
+            latest!.transition(LocalPhase.ready, {'checkingKind': null}),
+          );
+        }
+      }
+    },
+    recordFailure: true,
+    failurePhase: LocalPhase.checking,
+  );
+
+  Future<void> cancelWorkingCopy(LocalItem item) async {
+    if (!_copying.contains(item.id) || !_copyCancelled.add(item.id)) return;
+    try {
+      await _channel.invokeMethod<void>('cancel', {'id': item.id});
+    } on Object catch (failure) {
+      _copyCancelled.remove(item.id);
+      error = _failureText(failure);
+      _notify();
+    }
+  }
+
+  Future<void> reconfigure(LocalItem item) => _fileAction([item], () async {
+    final current = _items[item.id];
+    if (current?.canReconfigure != true) return;
+    if (current!.attempt != null) {
+      await _channel.invokeMethod<void>('discard', {
+        'id': current.id,
+        'attempt': current.attempt,
+      });
+    }
+    await _record(
+      current.transition(LocalPhase.ready, {
+        'attempt': null,
+        'peerKey': null,
+        'checkingKind': null,
+        'queueConfigured': false,
+        'retryPending': false,
+        'retryErrorCode': null,
+        'failedAt': null,
+        'resultSha256': null,
+        'outputBytes': null,
+      }),
+    );
+  });
 
   Future<void> _publish(LocalItem item) async {
     try {
@@ -1386,6 +2830,9 @@ class LocalJobs extends ChangeNotifier {
     final recovering =
         current?.attempt == item.attempt &&
         (current?.phase == LocalPhase.publishing ||
+            (current?.phase == LocalPhase.queued &&
+                current?.data['retryPending'] == true &&
+                current?.data['failedAt'] == 'publishing') ||
             (current?.phase == LocalPhase.failed &&
                 current?.data['failedAt'] == 'publishing'));
     var job = item.transition(LocalPhase.publishing, {
@@ -1414,28 +2861,38 @@ class LocalJobs extends ChangeNotifier {
       await _record(job);
     }
     if (_backgroundPaused || _disposed) return;
-    final result = await _call('publish', {
-      ...target,
-      'resultSha256': job.data['resultSha256'],
-      'publicationUri': uri,
-      if (job.data['publicationValidation'] != _publicationValidationRevision)
-        'verifyPrepared': {
-          'sourceSha256': job.sourceSha256,
-          'countFrames': !job.remote,
-          'keepPhotoMetadata': !job.remote && job.keepPhotoMetadata,
-        },
-    });
+    final result = await _timed(
+      job,
+      'publish',
+      () => _call('publish', {
+        ...target,
+        'resultSha256': job.data['resultSha256'],
+        'publicationUri': uri,
+        if (job.data['publicationValidation'] != _publicationValidationRevision)
+          'verifyPrepared': {
+            'sourceSha256': job.sourceSha256,
+            'countFrames': !job.remote,
+            'keepPhotoMetadata': !job.remote && job.keepPhotoMetadata,
+            'keepVideoMetadata': !job.remote && job.keepVideoMetadata,
+            'colorConversion': ?job.colorConversion,
+          },
+      }),
+    );
     final saved = job.transition(LocalPhase.saved, {
       'savedUri': result['uri'],
       'savedName': result['name'],
       'location': result['location'],
       'receiptPending': job.remote,
+      'performanceMs': _stepMilliseconds[job.id],
     });
     await _record(saved);
+    await _learnPerformance(saved);
     if (saved.remote) await _sendReceipt(saved);
   }
 
   Future<void> _remote(LocalItem item) async {
+    item = await _prepareInput(item);
+    if (_shouldStop || _items[item.id]?.phase == LocalPhase.cancelled) return;
     final attempt = item.attempt ?? _newId();
     var job = item.transition(LocalPhase.sending, {
       'attempt': attempt,
@@ -1455,18 +2912,34 @@ class LocalJobs extends ChangeNotifier {
       final manifest = {
         'item': job.id,
         'attempt': attempt,
+        'displayName': String.fromCharCodes(
+          job.name
+              .replaceAll(
+                RegExp(r'[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]'),
+                '',
+              )
+              .runes
+              .take(255),
+        ),
+        if (job.data['modified'] is int &&
+            (job.data['modified'] as int) >= 0 &&
+            (job.data['modified'] as int) <= 253402300799)
+          'sourceModified': job.data['modified'],
         'bytes': job.sourceBytes,
         'sha256': job.data['sourceSha256'],
         'mime': job.mime,
         if (job.mime == 'video/mp4') 'hasAudio': job.hasAudio,
         'profile': job.compact ? 'compact' : 'quality',
         'keepPhotoMetadata': false,
+        if (job.data['videoTargetKbps'] != null)
+          'videoTargetKbps': job.data['videoTargetKbps'],
       };
       Map<String, dynamic> status;
       if (recovered != null) {
         status = recovered;
       } else {
-        await client.capabilities();
+        final capabilities = await client.capabilities();
+        _rememberRemoteProfile(client.peer, capabilities);
         _checkRemoteStop();
         status = await client.prepare(attempt, manifest);
       }
@@ -1480,10 +2953,15 @@ class LocalJobs extends ChangeNotifier {
       if (status['state'] == 'awaiting_input') {
         final paths = await _call('remotePaths', identifiers);
         _checkRemoteStop();
-        status = await client.upload(
-          attempt,
-          File(paths['source'] as String),
-          job.sourceBytes!,
+        status = await _timed(
+          job,
+          'upload',
+          () => client!.upload(
+            attempt,
+            File(paths['source'] as String),
+            job.sourceBytes!,
+            onProgress: _transferProgress,
+          ),
         );
         CompanionClient.checkJobIdentity(status, attempt, manifest);
       }
@@ -1491,13 +2969,25 @@ class LocalJobs extends ChangeNotifier {
       job = job.transition(LocalPhase.onComputer);
       _active = job;
       await _record(job);
+      final computerWatch = Stopwatch()..start();
+      _step = 'computer';
+      _stepClock
+        ..reset()
+        ..start();
+      _stepFraction = null;
       while (status['state'] == 'queued' || status['state'] == 'encoding') {
+        _observeRemotePerformance(client.peer, job, status);
         _checkRemoteStop();
         await Future<void>.delayed(const Duration(seconds: 1));
         _checkRemoteStop();
         status = await client.status(attempt);
         CompanionClient.checkJobIdentity(status, attempt, manifest);
       }
+      _observeRemotePerformance(client.peer, job, status);
+      _codecPhase = 'validating_output';
+      _stepMilliseconds.putIfAbsent(job.id, () => {})['computer'] =
+          computerWatch.elapsedMicroseconds / 1000;
+      _finishedSteps.add('computer');
       _checkRemoteStop();
       if (status['state'] == 'cancelled') {
         await _record(job.transition(LocalPhase.cancelled));
@@ -1532,26 +3022,35 @@ class LocalJobs extends ChangeNotifier {
       if (!cleared && paths['hasResult'] != true) {
         final scratch = File(paths['scratch'] as String);
         _checkRemoteStop();
-        await client.download(
-          attempt,
-          scratch,
-          bytes,
-          digest,
-          verifyStoredResult: const {
-            'result_mismatch',
-            'result_length',
-            'result_missing',
-          }.contains(item.data['errorCode']),
+        await _timed(
+          job,
+          'download',
+          () => client!.download(
+            attempt,
+            scratch,
+            bytes,
+            digest,
+            onProgress: _transferProgress,
+            verifyStoredResult: const {
+              'result_mismatch',
+              'result_length',
+              'result_missing',
+            }.contains(item.data['errorCode']),
+          ),
         );
       }
       _checkRemoteStop();
       final Map<Object?, Object?> details;
       try {
-        details = await _call('verifyReturn', {
-          ...identifiers,
-          'resultSha256': digest,
-          'bytes': bytes,
-        });
+        details = await _timed(
+          job,
+          'verify',
+          () => _call('verifyReturn', {
+            ...identifiers,
+            'resultSha256': digest,
+            'bytes': bytes,
+          }),
+        );
       } on PlatformException catch (failure) {
         if (cleared && failure.code == 'output_changed') {
           throw const CompanionError('result_cleared');
@@ -1571,6 +3070,7 @@ class LocalJobs extends ChangeNotifier {
           'outputMedia': MediaFacts.capture(details['media']),
           'outputHasDate': details['hasDate'],
           'outputHasLocation': details['hasLocation'],
+          'captureMetadataVerified': details['captureMetadataVerified'],
         },
       );
       if (verified.phase == LocalPhase.review) {
@@ -1622,6 +3122,7 @@ class LocalJobs extends ChangeNotifier {
     } finally {
       client?.close();
       _connection = null;
+      await _channel.invokeMethod<void>('closeSource', {'id': job.id});
     }
   }
 
@@ -1736,6 +3237,7 @@ class LocalJobs extends ChangeNotifier {
   };
 
   static String _remoteMessage(Object failure) => switch (failure) {
+    CompanionError(code: 'unsupported_video_target') => 'Обновите спутник Windows: эта версия не подтверждает выбранный целевой видеобитрейт.',
     CompanionError(code: 'wrong_tls_pin') => 'Сертификат компьютера не совпал с ожидаемым. Проверьте адрес и сопряжение.',
     CompanionError(code: 'tls_certificate_time') => 'Сертификат ПК ещё не действует или уже истёк. Проверьте дату и время на телефоне и ПК.',
     CompanionError(code: 'protocol_version') => 'Версии телефона и спутника несовместимы. Обновите приложения и повторите.',
@@ -1753,12 +3255,13 @@ class LocalJobs extends ChangeNotifier {
       'Переданный файл не совпал с исходником.',
     CompanionError(code: 'no_space') =>
       'На компьютере мало места. Освободите место и запустите сверку.',
-    CompanionError(code: 'companion_quota') => 'Достигнут лимит спутника. Очистите ненужные копии и завершённую историю на ПК, затем повторите попытку.',
+    CompanionError(code: 'companion_quota') => 'Не хватает квоты спутника для исходника и копии. Увеличьте квоту в «Хранилище» на ПК или очистите ненужные копии, затем повторите.',
     CompanionError(code: 'storage_error') =>
       'Хранилище на компьютере недоступно. Проверьте диск и запустите сверку.',
     CompanionError(code: 'result_missing') =>
       'Копия на ПК недоступна. Проверьте файл и запустите сверку.',
-    CompanionError(code: 'resource_limit') => 'Кодеру ПК не хватило памяти или он достиг лимита. Запустите сверку. При повторном отказе попробуйте меньший исходник.',
+    CompanionError(code: 'resource_limit') => 'На ПК не хватило памяти для кодирования. Закройте лишние приложения и повторите сверку.',
+    CompanionError(code: 'worker_stalled') => 'Кодирование на ПК перестало продвигаться. Проверьте ПК и повторите сверку.',
     CompanionError(code: 'worker_unavailable') =>
       'Кодер ПК недоступен. Проверьте установку спутника и повторите.',
     CompanionError(code: 'worker_limits_unavailable') => 'Windows не смогла включить ограничения кодера. Перезапустите спутник и запустите сверку.',
@@ -1803,8 +3306,28 @@ class LocalJobs extends ChangeNotifier {
       : 'Android остановил фоновую работу. Сверьте задания, чтобы продолжить.';
 
   Future<void> _work(LocalItem item, Future<void> Function() action) async {
+    if (item.phase != LocalPhase.checking && item.phase != LocalPhase.ready) {
+      _sessionIds.add(item.id);
+    }
     _active = item;
+    _finishedSteps.clear();
+    _step = null;
+    _stepFraction = null;
+    _stepMilliseconds[item.id] = {};
+    _liveProgress.reset();
+    _codecMilliseconds = null;
+    _remoteProgressAge = null;
+    _observedRemoteIdentity = null;
+    _liveWasReliable = false;
+    _liveFirstReliableAt = null;
+    _stepClock.reset();
+    _liveClock.reset();
+    _codecPhase = null;
+    _softwarePass = false;
+    _liveTicker?.cancel();
+    _liveTicker = null;
     progress = null;
+    if (_queueRunning) _startLiveTicker();
     _notify();
     try {
       await action();
@@ -1852,6 +3375,11 @@ class LocalJobs extends ChangeNotifier {
         }
       } finally {
         _active = null;
+        _liveTicker?.cancel();
+        _liveTicker = null;
+        _liveProgress.reset();
+        _codecPhase = null;
+        _liveClock.stop();
         progress = null;
         _notify();
       }
@@ -1862,30 +3390,45 @@ class LocalJobs extends ChangeNotifier {
     Future<void> Function() action, {
     required bool local,
     required bool remote,
+    bool drainQueue = true,
   }) async {
+    final ownsQueue = busy && !_queueRunning;
+    if (ownsQueue) _queueRunning = true;
+    final first = _foregroundUsers++ == 0;
     _foregroundActive = true;
+    if (first) {
+      _foregroundLocal = local;
+      _foregroundRemote = remote;
+    } else {
+      _foregroundLocal |= local;
+      _foregroundRemote |= remote;
+    }
     try {
       final promoted = await _channel.invokeMethod<bool>(
-        'beginForegroundWork',
+        first ? 'beginForegroundWork' : 'extendForegroundWork',
         {'local': local, 'remote': remote},
       );
-      try {
-        if (_shouldStop) return;
-        if (promoted != true) {
-          error = 'Фоновая работа недоступна. Оставьте очередь открытой.';
-          _notify();
-        }
-        await action();
-      } finally {
-        await _channel.invokeMethod<void>('endForegroundWork');
+      if (_shouldStop) return;
+      if (promoted != true) {
+        error = 'Фоновая работа недоступна. Оставьте очередь открытой.';
+        _notify();
       }
+      await action();
+      if (drainQueue && !_shouldStop) await _runQueue();
     } finally {
-      _foregroundActive = false;
+      try {
+        if (--_foregroundUsers == 0) {
+          await _channel.invokeMethod<void>('endForegroundWork');
+        }
+      } finally {
+        _foregroundActive = _foregroundUsers > 0;
+        if (ownsQueue) _queueRunning = false;
+      }
     }
   }
 
   Future<void> _perform(Future<void> Function() action) async {
-    if (busy || _disposed) return;
+    if (busy || _disposed || _startingBatch || _selecting) return;
     busy = true;
     error = null;
     _stopRequested = false;
@@ -1921,6 +3464,88 @@ class LocalJobs extends ChangeNotifier {
       }
       busy = false;
       _notify();
+      if (!_shouldStop && !_queuePaused) _ensureQueuePump();
+    }
+  }
+
+  static String _failureText(Object failure) => switch (failure) {
+    PlatformException(:final message) => message ?? 'Операция недоступна',
+    FileSystemException() =>
+      'Журнал заданий недоступен. Проверьте место и повторите.',
+    StateError(:final message) => message,
+    _ => 'Не удалось выполнить действие',
+  };
+
+  Future<void> _selectionAction(Future<void> Function() action) async {
+    if (!canSelect) return;
+    _selecting = true;
+    if (!_queueRunning) {
+      _stopRequested = false;
+      _backgroundReason = null;
+    }
+    _selectionCancelled = false;
+    _selectionIds.clear();
+    error = null;
+    _notify();
+    try {
+      await action();
+    } on Object catch (failure) {
+      error = _failureText(failure);
+    } finally {
+      for (final id in _selectionIds) {
+        final item = _items[id];
+        if (item?.phase == LocalPhase.cancelled) await _release(item!);
+      }
+      _selectionIds.clear();
+      _selecting = false;
+      _notify();
+      _ensureQueuePump();
+    }
+  }
+
+  Future<void> _fileAction(
+    List<LocalItem> rows,
+    Future<void> Function() action, {
+    bool recordFailure = false,
+    LocalPhase? failurePhase,
+  }) async {
+    if (_disposed || rows.any(itemBusy) || (busy && !_queueRunning)) return;
+    final ids = rows.map((row) => row.id).toSet();
+    _fileActions.addAll(ids);
+    _notify();
+    try {
+      await action();
+    } on Object catch (failure) {
+      if (failure is PlatformException &&
+          failure.code == 'cancelled' &&
+          ids.every((id) => _items[id]?.phase == LocalPhase.cancelled)) {
+        return;
+      }
+      if (recordFailure &&
+          (failure is! PlatformException || _journal == null)) {
+        rethrow;
+      }
+      final message = _failureText(failure);
+      if (!recordFailure) error = message;
+      if (recordFailure) {
+        for (final id in ids) {
+          final current = _items[id];
+          if (current == null || current.phase == LocalPhase.cancelled) {
+            continue;
+          }
+          await _record(
+            current.transition(LocalPhase.failed, {
+              'failedAt': failurePhase?.name ?? current.phase.name,
+              'error': message,
+              if (failure is PlatformException)
+                'errorCode': diagnosticReason(failure.code),
+            }),
+          );
+        }
+      }
+    } finally {
+      _fileActions.removeAll(ids);
+      _notify();
     }
   }
 
@@ -1949,6 +3574,22 @@ class LocalJobs extends ChangeNotifier {
   }
 
   Future<void> _appendRecords(List<LocalItem> changes) async {
+    changes = [
+      for (final item in changes)
+        if (item.phase == LocalPhase.saved)
+          LocalItem({
+            ...item.data,
+            'completedOrder':
+                _items[item.id]?.phase == LocalPhase.saved &&
+                    _items[item.id]?.attempt == item.attempt
+                ? _items[item.id]?.data['completedOrder'] as int? ??
+                      _legacyCompletedOrder[item.id] ??
+                      ++_completionSequence
+                : ++_completionSequence,
+          })
+        else
+          item,
+    ];
     final entry = changes.length == 1
         ? changes.single.data
         : {'items': changes.map((item) => item.data).toList()};
@@ -2046,6 +3687,7 @@ class LocalJobs extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _liveTicker?.cancel();
     thumbnails.dispose();
     _connection?.close();
     unawaited(_progressSubscription.cancel());

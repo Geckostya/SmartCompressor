@@ -3,6 +3,15 @@ name: Flutter checks
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      upload_builds:
+        description: Upload installable Android and Windows previews
+        type: boolean
+        default: false
+      include_api34:
+        description: Run additional API34 diagnostics (software emulator may be unstable)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,4 +62,139 @@ jobs:
       - name: Build Windows runner
         if: matrix.target == 'windows'
         working-directory: app
-        run: flutter build windows --debug
+        run: flutter build windows --release
+
+      - name: Android media policy unit tests
+        if: matrix.target == 'android'
+        working-directory: app/android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Test preview and evidence validation
+        run: python -m unittest discover -s app/tool -p "test_*.py" -v
+      - name: Package installable preview
+        env:
+          PREVIEW_TARGET: ${{ matrix.target }}
+          SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: pwsh
+        run: >-
+          python app/tool/package_preview.py
+          --target "$env:PREVIEW_TARGET"
+          --source "$env:SOURCE_COMMIT"
+          --tested "$env:GITHUB_SHA"
+          --output "$env:RUNNER_TEMP/smartcompressor-preview"
+      - name: Upload private test build
+        if: github.event_name == 'workflow_dispatch' && inputs.upload_builds
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: SmartCompressor-${{ matrix.target }}-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/smartcompressor-preview/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Native Windows navigation smoke
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: ./app/tool/verify-windows-navigation.ps1
+      - name: Native Windows core regression
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: ./app/tool/verify-windows-navigation.ps1 -Target integration_test/acceptance_test.dart -LogName windows-core-process
+      - name: Upload native navigation evidence
+        if: always() && matrix.target == 'windows'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Windows-navigation-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            app/build/verification/windows-navigation-process/
+            app/build/verification/windows-core-process/
+            app/build/verification/windows-navigation/
+          if-no-files-found: warn
+          retention-days: 14
+
+  android-navigation:
+    strategy:
+      fail-fast: false
+      matrix:
+        # API34 currently times out amid OS ANRs before assertions. Keep explicit
+        # opt-in diagnostics, not repeated automatic runs or a claimed pass.
+        api: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.include_api34 && '[29,34]' || '[29]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - name: Resolve locked dependencies
+        working-directory: app
+        run: flutter pub get --enforce-lockfile
+      # Hosted runner only: this job does not use .NET. The API29 userdata
+      # image has a minimum size larger than disk-size, even with a 2GB request.
+      - name: Reserve emulator disk space
+        shell: bash
+        run: |
+          # Hosted inventory run 43223847957 measured unused Swift 3.5G and GHC 3.6G.
+          # This disposable Android job uses none of .NET, CodeQL, Swift or Haskell.
+          # Cold Gradle + system-image downloads need space beyond the AVD.
+          du -sh /usr/share/dotnet /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/.ghcup/ghc 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/.ghcup/ghc
+          df -h "$HOME" "$RUNNER_TEMP"
+      - name: Bound build memory alongside software emulator
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.gradle"
+          cat >> "$HOME/.gradle/gradle.properties" <<'PROPERTIES'
+          org.gradle.jvmargs=-Xmx2G -XX:MaxMetaspaceSize=1G
+          org.gradle.workers.max=2
+          kotlin.compiler.execution.strategy=in-process
+          PROPERTIES
+      - name: Warm Android build before timed emulator tests
+        working-directory: app
+        run: |
+          flutter build apk --debug
+          cd android
+          ./gradlew --stop
+      - name: Verify emulator disk budget after build
+        shell: bash
+        run: |
+          available=$(df -B1 --output=avail "$HOME" | tail -1 | tr -d ' ')
+          df -h "$HOME" "$RUNNER_TEMP"
+          if (( available < 12 * 1024 * 1024 * 1024 )); then
+            echo 'Need at least 12 GiB free before downloading the image and creating the test emulator'
+            exit 1
+          fi
+      - name: Native Android navigation smoke
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: default
+          arch: x86_64
+          profile: pixel_2
+          disk-size: 2048M
+          ram-size: 2048M
+          heap-size: 512M
+          emulator-boot-timeout: 900
+          disable-linux-hw-accel: auto
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            set -e
+            bash app/tool/verify-android-navigation.sh
+            bash app/tool/verify-android-catalog.sh
+            bash app/tool/verify-android-core.sh
+      - name: Upload Android navigation evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Android-navigation-evidence-api${{ matrix.api }}-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            app/build/verification/android-navigation/
+            app/build/verification/android-core/
+            app/build/verification/android-catalog/
+          if-no-files-found: warn
+          retention-days: 14

@@ -227,6 +227,66 @@ void main() {
     }
   }
 
+  testWidgets(
+    'JPEG marker crossing a buffer boundary retains trailing-data checks',
+    (tester) async {
+      await tester.runAsync(() async {
+        final root = (await channel.invokeMethod<String>('storageRoot'))!;
+        final jpeg = orientedJpeg(1);
+        final padding = 65535 - (jpeg.length - 2);
+        expect(padding, inInclusiveRange(4, 65537));
+        final segmentLength = padding - 2;
+        final valid = Uint8List.fromList([
+          ...jpeg.take(2),
+          0xff,
+          0xe2,
+          segmentLength >> 8,
+          segmentLength & 255,
+          ...List.filled(padding - 4, 0),
+          ...jpeg.skip(2),
+        ]);
+        expect(valid[65535], 0xff);
+        expect(valid[65536], 0xd9);
+        for (final trailing in [false, true]) {
+          final id = identifier();
+          final folder = Directory('$root/media/fixture-$id')
+            ..createSync(recursive: true);
+          final input = File('${folder.path}/input.jpg')
+            ..writeAsBytesSync([...valid, if (trailing) 0]);
+          try {
+            final operation = channel.invokeMapMethod<String, Object?>('stage', {
+              'id': id,
+              'uri':
+                  'content://com.example.smart_compressor.media/working_media/fixture-$id/input.jpg',
+            });
+            if (trailing) {
+              await expectLater(
+                operation,
+                throwsA(
+                  isA<PlatformException>().having(
+                    (e) => e.code,
+                    'code',
+                    'unsupported_media',
+                  ),
+                ),
+              );
+            } else {
+              final staged = (await operation)!;
+              expect(staged['sha256'], Sha256.of(valid));
+              expect(staged['width'], 64);
+            }
+            expect(input.readAsBytesSync(), [...valid, if (trailing) 0]);
+          } finally {
+            await channel.invokeMethod<void>('release', {'id': id});
+            input.deleteSync();
+            folder.deleteSync();
+          }
+        }
+      });
+    },
+    skip: !Platform.isAndroid,
+  );
+
   testWidgets('native JPEG output failure preserves the input for retry', (
     tester,
   ) async {

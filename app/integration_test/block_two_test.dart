@@ -217,10 +217,21 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        final storageDestination = find.byKey(
+          const ValueKey('workspace-destination-3'),
+        );
+        await tester.ensureVisible(storageDestination);
+        await tester.tap(storageDestination);
+        await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
           find.text('Хранилище и работа ПК'),
           300,
-          scrollable: find.byType(Scrollable).first,
+          scrollable: find
+              .descendant(
+                of: find.byKey(const PageStorageKey('companion-3')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
         );
         await tester.tap(find.text('Хранилище и работа ПК'));
         await tester.pumpAndSettle();
@@ -229,9 +240,9 @@ void main() {
       try {
         await tester.runAsync(storage.initialize);
         await show();
-        expect(find.text('Использовать предложенную папку'), findsOneWidget);
+        expect(find.text('Использовать эту папку'), findsOneWidget);
         await frame('initial-setup');
-        await tester.tap(find.text('Использовать предложенную папку'));
+        await tester.tap(find.text('Использовать эту папку'));
         await tester.pumpAndSettle();
         expect(storage.value.storeId, isNotNull);
         await tester.scrollUntilVisible(

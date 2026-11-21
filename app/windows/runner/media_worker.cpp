@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <psapi.h>
 #include <bcrypt.h>
 #include <mfapi.h>
 #include <mferror.h>
@@ -6,6 +7,8 @@
 #include <mfreadwrite.h>
 #include <ncrypt.h>
 #include <wincrypt.h>
+#include <wincodec.h>
+#include <cmath>
 
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -14,6 +17,7 @@
 #include <winrt/Windows.Media.Transcoding.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Windows.Storage.FileProperties.h>
 
 #include <algorithm>
 #include <array>
@@ -27,6 +31,9 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <limits>
+#include <chrono>
+#include <mutex>
 
 namespace {
 namespace fs = std::filesystem;
@@ -37,16 +44,54 @@ using namespace Windows::Media::MediaProperties;
 using namespace Windows::Media::Transcoding;
 using namespace Windows::Storage;
 
-constexpr uint64_t kMaxBytes = 256ULL * 1024 * 1024;
+constexpr uint64_t kMaxBytes = static_cast<uint64_t>(INT64_MAX);
 constexpr uint64_t kReserve = 32ULL * 1024 * 1024;
-constexpr uint64_t kMaxPixels = 25000000;
-constexpr int64_t kMaxDurationMs = 600000;
 constexpr int64_t kTicksPerMillisecond = 10000;  // Media Foundation uses 100 ns ticks.
 constexpr int64_t kAudioTolerance = 150 * kTicksPerMillisecond;
 
 struct MediaFailure : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
+
+struct ProcessMemoryReport {
+  ~ProcessMemoryReport() {
+    PROCESS_MEMORY_COUNTERS_EX memory{};
+    memory.cb = sizeof(memory);
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(),
+        reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory))) {
+      // Read-only OS high-water counters, not sampled approximations. No media
+      // names/paths or diagnostic data leave this local worker stderr channel.
+      std::cerr << "SC_MEMORY {\"peakWorkingSetBytes\":" << memory.PeakWorkingSetSize
+          << ",\"peakCommitBytes\":" << memory.PeakPagefileUsage << "}\n" << std::flush;
+    }
+  }
+};
+
+void progress(std::string_view phase, uint64_t completed) {
+  static std::mutex mutex;
+  static std::string previous_phase;
+  static uint64_t previous_completed = 0;
+  static auto last = std::chrono::steady_clock::time_point{};
+  const std::lock_guard lock(mutex);
+  const auto now = std::chrono::steady_clock::now();
+  if (phase == previous_phase && completed == previous_completed) return;
+  if (phase == previous_phase && now - last < std::chrono::seconds(1)) return;
+  previous_phase = phase;
+  previous_completed = completed;
+  last = now;
+  std::cerr << "SC_PROGRESS " << phase << ' ' << completed << '\n' << std::flush;
+}
+
+void require_photo_memory(uint32_t width, uint32_t height) {
+  const uint64_t pixels = uint64_t{width} * height;
+  MEMORYSTATUSEX memory{sizeof(memory)};
+  if (!GlobalMemoryStatusEx(&memory) || pixels > UINT64_MAX / 16) {
+    throw MediaFailure("resource_limit");
+  }
+  // WIC can retain the decoded raster, color-managed pixels and encoder copy.
+  const uint64_t available = std::min(memory.ullAvailPhys, memory.ullAvailPageFile);
+  if (pixels * 16 > available - available / 4) throw MediaFailure("resource_limit");
+}
 
 void apply_media_process_limits() {
   const winrt::handle job{CreateJobObjectW(nullptr, nullptr)};
@@ -56,7 +101,12 @@ void apply_media_process_limits() {
   limits.BasicLimitInformation.LimitFlags =
       JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
   limits.BasicLimitInformation.ActiveProcessLimit = 1;
-  limits.ProcessMemoryLimit = 1024ULL * 1024 * 1024;
+  MEMORYSTATUSEX memory{sizeof(memory)};
+  if (!GlobalMemoryStatusEx(&memory)) throw MediaFailure("resource_limit");
+  const uint64_t available = std::min(memory.ullAvailPhys, memory.ullAvailPageFile);
+  // A live budget leaves headroom for Windows and other applications. It is
+  // deliberately independent of file size or a fixed 1 GiB process ceiling.
+  limits.ProcessMemoryLimit = static_cast<SIZE_T>(available - available / 4);
   // The job remains active until the associated process exits.
   if (!SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits)) ||
       !AssignProcessToJobObject(job.get(), GetCurrentProcess())) {
@@ -228,6 +278,7 @@ AudioTiming read_audio_timing(IMFSourceReader* reader, DWORD index, IMFMediaType
   check_hresult(reader->SetCurrentMediaType(index, nullptr, type));
   AudioTiming timing;
   bool seen_sample = false;
+  uint64_t samples = 0;
   for (;;) {
     DWORD flags = 0;
     LONGLONG pts = 0;
@@ -238,7 +289,8 @@ AudioTiming read_audio_timing(IMFSourceReader* reader, DWORD index, IMFMediaType
       throw MediaFailure("invalid_media");
     }
     if (sample) {
-      if (pts < -kAudioTolerance || pts > kMaxDurationMs * kTicksPerMillisecond + kAudioTolerance ||
+      if ((++samples & 2047) == 0) progress("audio_scan", samples);
+      if (pts < -kAudioTolerance ||
           (seen_sample && pts < timing.span.second)) {
         throw MediaFailure("invalid_media");
       }
@@ -310,8 +362,6 @@ Media inspect_video(const fs::path& path, DWORD container_tracks, bool check_aud
     }
   }
   if (!found_video || !result.width || !result.height || !result.rate_n || !result.rate_d ||
-      std::max(result.width, result.height) > 3840 || std::min(result.width, result.height) > 2160 ||
-      static_cast<uint64_t>(result.rate_n) > 60ULL * result.rate_d ||
       result.rotation % 90 != 0 || result.rotation > 270) {
     throw MediaFailure("unsupported_video");
   }
@@ -320,7 +370,7 @@ Media inspect_video(const fs::path& path, DWORD container_tracks, bool check_aud
                                                   MF_PD_DURATION, &duration));
   if (duration.vt == VT_UI8) result.duration = static_cast<int64_t>(duration.uhVal.QuadPart / kTicksPerMillisecond);
   PropVariantClear(&duration);
-  if (result.duration < 1 || result.duration > kMaxDurationMs) throw MediaFailure("duration_limit");
+  if (result.duration < 1) throw MediaFailure("invalid_media");
   if (audio_type) result.audio_timing = read_audio_timing(reader.get(), audio_index, audio_type.get());
   return result;
 }
@@ -329,7 +379,9 @@ void require_single_jpeg(std::istream& source, uint64_t bytes) {
   source.seekg(2);  // The caller has checked the SOI marker.
   bool in_scan = false;
   auto& buffer = *source.rdbuf();
+  uint64_t visited = 0;
   while (true) {
+    if ((++visited & 0xfffff) == 0) progress("jpeg_scan", static_cast<uint64_t>(source.tellg()));
     const int byte = buffer.sbumpc();
     if (byte == std::char_traits<char>::eof()) throw MediaFailure("unsupported_jpeg");
     if (byte != 0xff) {
@@ -369,7 +421,7 @@ Media inspect(const fs::path& path, bool check_audio_timing = false) {
     Media media;
     media.width = decoder.OrientedPixelWidth();
     media.height = decoder.OrientedPixelHeight();
-    if (!media.width || !media.height || uint64_t{media.width} * media.height > kMaxPixels) {
+    if (!media.width || !media.height) {
       throw MediaFailure("image_limit");
     }
     return media;
@@ -511,11 +563,14 @@ void generate_identity(const fs::path& directory) {
 }
 
 void encode_photo(const fs::path& source, const fs::path& target, bool compact) {
+  progress("photo_open", 0);
   const auto input = storage_file(source).OpenAsync(FileAccessMode::Read).get();
   const auto decoder = BitmapDecoder::CreateAsync(BitmapDecoder::JpegDecoderId(), input).get();
+  require_photo_memory(decoder.OrientedPixelWidth(), decoder.OrientedPixelHeight());
   const auto pixels = decoder.GetPixelDataAsync(
       BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, BitmapTransform(),
       ExifOrientationMode::RespectExifOrientation, ColorManagementMode::ColorManageToSRgb).get();
+  progress("photo_decoded", uint64_t{decoder.OrientedPixelWidth()} * decoder.OrientedPixelHeight());
   const auto output = storage_file(target).OpenAsync(FileAccessMode::ReadWrite).get();
   BitmapPropertySet settings;
   settings.Insert(L"ImageQuality", BitmapTypedValue(box_value(compact ? 0.65f : 0.82f),
@@ -526,17 +581,162 @@ void encode_photo(const fs::path& source, const fs::path& target, bool compact) 
                        decoder.OrientedPixelWidth(), decoder.OrientedPixelHeight(),
                        96, 96, bytes);
   encoder.FlushAsync().get();
+  progress("photo_encoded", output.Size());
   output.Close();
 }
 
-void encode_video(const fs::path& source, const fs::path& target, const Media& media, bool compact) {
+void thumbnail(const fs::path& source) {
+  checked_size(source);
+  using namespace Windows::Storage::FileProperties;
+  using namespace Windows::Storage::Streams;
+  const auto preview = storage_file(source).GetThumbnailAsync(
+      ThumbnailMode::SingleItem, 384, ThumbnailOptions::ResizeThumbnail).get();
+  if (!preview || preview.Type() != ThumbnailType::Image) throw MediaFailure("thumbnail_unavailable");
+  const auto decoder = BitmapDecoder::CreateAsync(preview).get();
+  if (decoder.OrientedPixelWidth() > 384 || decoder.OrientedPixelHeight() > 384) {
+    throw MediaFailure("thumbnail_unavailable");
+  }
+  const auto pixels = decoder.GetPixelDataAsync(BitmapPixelFormat::Bgra8,
+      BitmapAlphaMode::Ignore, BitmapTransform(), ExifOrientationMode::RespectExifOrientation,
+      ColorManagementMode::ColorManageToSRgb).get().DetachPixelData();
+  InMemoryRandomAccessStream output;
+  BitmapPropertySet settings;
+  settings.Insert(L"ImageQuality", BitmapTypedValue(box_value(0.7f), PropertyType::Single));
+  const auto encoder = BitmapEncoder::CreateAsync(BitmapEncoder::JpegEncoderId(), output, settings).get();
+  encoder.SetPixelData(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore,
+      decoder.OrientedPixelWidth(), decoder.OrientedPixelHeight(), 96, 96, pixels);
+  encoder.FlushAsync().get();
+  if (output.Size() < 4 || output.Size() > 96 * 1024) throw MediaFailure("thumbnail_unavailable");
+  DataReader reader(output.GetInputStreamAt(0));
+  reader.LoadAsync(static_cast<uint32_t>(output.Size())).get();
+  std::vector<uint8_t> bytes(static_cast<size_t>(output.Size()));
+  reader.ReadBytes(bytes);
+  DWORD count = 0;
+  const DWORD flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
+  check_bool(CryptBinaryToStringA(bytes.data(), static_cast<DWORD>(bytes.size()), flags, nullptr, &count));
+  std::string encoded(count, '\0');
+  check_bool(CryptBinaryToStringA(bytes.data(), static_cast<DWORD>(bytes.size()), flags, encoded.data(), &count));
+  std::cout << "{\"thumbnail\":\"" << encoded.c_str() << "\"}\n";
+}
+
+void view_photo(const fs::path& source, double zoom, double center_x, double center_y) {
+  checked_size(source);
+  if (!std::isfinite(zoom) || !std::isfinite(center_x) || !std::isfinite(center_y)) throw MediaFailure("invalid_argument");
+  zoom = std::clamp(zoom, 1.0, 65536.0);
+  center_x = std::clamp(center_x, .5 / zoom, 1.0 - .5 / zoom);
+  center_y = std::clamp(center_y, .5 / zoom, 1.0 - .5 / zoom);
+  com_ptr<IWICImagingFactory> factory;
+  check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.put())));
+  com_ptr<IWICBitmapDecoder> decoder;
+  check_hresult(factory->CreateDecoderFromFilename(source.c_str(), nullptr, GENERIC_READ,
+      WICDecodeMetadataCacheOnDemand, decoder.put()));
+  GUID container{}; check_hresult(decoder->GetContainerFormat(&container));
+  if (container != GUID_ContainerFormatJpeg) throw MediaFailure("unsupported_media");
+  com_ptr<IWICBitmapFrameDecode> frame; check_hresult(decoder->GetFrame(0, frame.put()));
+  UINT width = 0, height = 0; check_hresult(frame->GetSize(&width, &height));
+  if (!width || !height || width > INT_MAX || height > INT_MAX) throw MediaFailure("invalid_media");
+  unsigned orientation = 1;
+  com_ptr<IWICMetadataQueryReader> metadata;
+  if (SUCCEEDED(frame->GetMetadataQueryReader(metadata.put()))) {
+    PROPVARIANT value{};
+    if (SUCCEEDED(metadata->GetMetadataByName(L"/app1/ifd/{ushort=274}", &value)) && value.vt == VT_UI2) orientation = value.uiVal;
+    PropVariantClear(&value);
+  }
+  auto raw = [orientation](double x, double y) -> std::pair<double, double> {
+    switch (orientation) {
+      case 2: return {1 - x, y}; case 3: return {1 - x, 1 - y}; case 4: return {x, 1 - y};
+      case 5: return {y, x}; case 6: return {y, 1 - x}; case 7: return {1 - y, 1 - x}; case 8: return {1 - y, x};
+      default: return {x, y};
+    }
+  };
+  const auto a = raw(center_x - .5 / zoom, center_y - .5 / zoom);
+  const auto b = raw(center_x + .5 / zoom, center_y + .5 / zoom);
+  const int left = std::clamp(static_cast<int>(std::floor(std::min(a.first, b.first) * width)), 0, static_cast<int>(width) - 1);
+  const int top = std::clamp(static_cast<int>(std::floor(std::min(a.second, b.second) * height)), 0, static_cast<int>(height) - 1);
+  const int right = std::clamp(static_cast<int>(std::ceil(std::max(a.first, b.first) * width)), left + 1, static_cast<int>(width));
+  const int bottom = std::clamp(static_cast<int>(std::ceil(std::max(a.second, b.second) * height)), top + 1, static_cast<int>(height));
+  const WICRect rect{left, top, right - left, bottom - top};
+  com_ptr<IWICBitmapClipper> clip; check_hresult(factory->CreateBitmapClipper(clip.put()));
+  check_hresult(clip->Initialize(frame.get(), &rect));
+  com_ptr<IWICBitmapScaler> scaled; check_hresult(factory->CreateBitmapScaler(scaled.put()));
+  const double factor = std::min(1.0, 1536.0 / std::max(rect.Width, rect.Height));
+  check_hresult(scaled->Initialize(clip.get(), std::max(1U, static_cast<UINT>(rect.Width * factor)),
+      std::max(1U, static_cast<UINT>(rect.Height * factor)), WICBitmapInterpolationModeFant));
+  constexpr unsigned transforms[] = {0, 0, WICBitmapTransformFlipHorizontal, WICBitmapTransformRotate180,
+      WICBitmapTransformFlipVertical, WICBitmapTransformRotate270 | WICBitmapTransformFlipHorizontal,
+      WICBitmapTransformRotate90, WICBitmapTransformRotate90 | WICBitmapTransformFlipHorizontal, WICBitmapTransformRotate270};
+  com_ptr<IWICBitmapFlipRotator> rotated; check_hresult(factory->CreateBitmapFlipRotator(rotated.put()));
+  check_hresult(rotated->Initialize(scaled.get(), static_cast<WICBitmapTransformOptions>(transforms[orientation <= 8 ? orientation : 1])));
+  check_hresult(rotated->GetSize(&width, &height));
+  com_ptr<IStream> stream; check_hresult(CreateStreamOnHGlobal(nullptr, TRUE, stream.put()));
+  com_ptr<IWICBitmapEncoder> encoder; check_hresult(factory->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, encoder.put()));
+  check_hresult(encoder->Initialize(stream.get(), WICBitmapEncoderNoCache));
+  com_ptr<IWICBitmapFrameEncode> output; check_hresult(encoder->CreateNewFrame(output.put(), nullptr));
+  check_hresult(output->Initialize(nullptr)); check_hresult(output->SetSize(width, height));
+  WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR; check_hresult(output->SetPixelFormat(&format));
+  check_hresult(output->WriteSource(rotated.get(), nullptr)); check_hresult(output->Commit()); check_hresult(encoder->Commit());
+  STATSTG stat{}; check_hresult(stream->Stat(&stat, STATFLAG_NONAME));
+  if (stat.cbSize.QuadPart > 4 * 1024 * 1024) throw MediaFailure("preview_unavailable");
+  LARGE_INTEGER zero{}; check_hresult(stream->Seek(zero, STREAM_SEEK_SET, nullptr));
+  std::vector<BYTE> bytes(static_cast<size_t>(stat.cbSize.QuadPart)); ULONG read = 0;
+  check_hresult(stream->Read(bytes.data(), static_cast<ULONG>(bytes.size()), &read));
+  if (read != bytes.size()) throw MediaFailure("preview_unavailable");
+  DWORD count = 0; constexpr DWORD flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
+  check_bool(CryptBinaryToStringA(bytes.data(), read, flags, nullptr, &count));
+  std::string encoded(count, '\0'); check_bool(CryptBinaryToStringA(bytes.data(), read, flags, encoded.data(), &count));
+  std::cout << "{\"image\":\"" << encoded.c_str() << "\",\"width\":" << width << ",\"height\":" << height << "}\n";
+}
+
+// The Windows route offers metadata stripping only. Do this in the private
+// candidate before hashing/receipt creation, without changing sample offsets.
+void strip_mp4_capture(const fs::path& target) {
+  std::fstream file(target, std::ios::binary | std::ios::in | std::ios::out);
+  if (!file) throw MediaFailure("output_unavailable");
+  const uint64_t length = fs::file_size(target);
+  std::array<char, 128 * 1024> zeros{};
+  auto erase = [&](uint64_t start, uint64_t bytes) {
+    file.seekp(static_cast<std::streamoff>(start));
+    while (bytes) {
+      const auto n = static_cast<std::streamsize>(std::min<uint64_t>(bytes, zeros.size()));
+      file.write(zeros.data(), n); bytes -= n;
+    }
+    if (!file) throw MediaFailure("storage_error");
+  };
+  auto walk = [&](auto&& self, uint64_t start, uint64_t end, unsigned depth) -> void {
+    if (depth > 4) throw MediaFailure("invalid_media");
+    for (uint64_t at = start; at < end;) {
+      if (end - at < 8) throw MediaFailure("invalid_media");
+      file.seekg(static_cast<std::streamoff>(at));
+      uint64_t size = read_be(file, 4); char type[4]{}; file.read(type, 4);
+      const uint64_t header = size == 1 ? 16 : 8;
+      if (size == 1) size = read_be(file, 8); else if (!size) size = end - at;
+      if (size < header || size > end - at) throw MediaFailure("invalid_media");
+      const std::string_view kind(type, 4);
+      if (kind == "moov" || kind == "trak" || kind == "mdia") self(self, at + header, at + size, depth + 1);
+      else if (kind == "mvhd" || kind == "tkhd" || kind == "mdhd") {
+        file.seekg(static_cast<std::streamoff>(at + header)); const int version = file.get();
+        const uint64_t bytes = version == 0 ? 8 : version == 1 ? 16 : 0;
+        if (!bytes || size - header < bytes + 4) throw MediaFailure("invalid_media");
+        erase(at + header + 4, bytes);
+      } else if (kind == "udta" || kind == "meta" || kind == "loci") {
+        file.seekp(static_cast<std::streamoff>(at + 4)); file.write("free", 4);
+        erase(at + header, size - header);
+      }
+      at += size;
+    }
+  };
+  walk(walk, 0, length, 0); file.flush();
+  if (!file) throw MediaFailure("storage_error");
+}
+
+void encode_video(const fs::path& source, const fs::path& target, const Media& media, bool compact, unsigned target_kbps = 0) {
   const auto profile = MediaEncodingProfile::CreateMp4(VideoEncodingQuality::HD720p);
   auto video = profile.Video();
   video.Width(media.width);
   video.Height(media.height);
   const uint64_t requested = static_cast<uint64_t>(media.bitrate ? media.bitrate : 1800000) *
       (compact ? 38 : 65) / 100;
-  video.Bitrate(static_cast<uint32_t>(std::clamp<uint64_t>(requested, 100000, 32000000)));
+  video.Bitrate(target_kbps ? target_kbps * 1000 : static_cast<uint32_t>(std::clamp<uint64_t>(requested, 100000, 32000000)));
   video.FrameRate().Numerator(media.rate_n);
   video.FrameRate().Denominator(media.rate_d);
   // MediaTranscoder rotates the raster before encoding.
@@ -562,7 +762,11 @@ void encode_video(const fs::path& source, const fs::path& target, const Media& m
     throw MediaFailure(plan.FailureReason() == TranscodeFailureReason::CodecNotFound
                            ? "codec_unavailable" : "invalid_encoding_profile");
   }
-  plan.TranscodeAsync().get();
+  auto encode = plan.TranscodeAsync();
+  encode.Progress([](const auto&, double percent) {
+    progress("video_encode", static_cast<uint64_t>(percent * 1000));
+  });
+  encode.get();
 }
 
 void emit(const Media& media, uint64_t bytes) {
@@ -595,7 +799,8 @@ void check_copy(const Media& original, const Media& copy) {
   }
 }
 
-void encode(const fs::path& source, const fs::path& target, const std::wstring_view profile) {
+void encode(const fs::path& source, const fs::path& target, const std::wstring_view profile, unsigned target_kbps = 0) {
+  if (target_kbps && (target_kbps < 100 || target_kbps > 32000)) throw MediaFailure("unsupported_profile");
   if (profile != L"quality" && profile != L"compact") throw MediaFailure("unsupported_profile");
   const Media original = inspect(source, true);
   if (fs::space(fs::absolute(target).parent_path()).available < checked_size(source) + kReserve) {
@@ -603,7 +808,8 @@ void encode(const fs::path& source, const fs::path& target, const std::wstring_v
   }
   OutputFile guard(target);
   if (original.video) {
-    encode_video(source, target, original, profile == L"compact");
+    encode_video(source, target, original, profile == L"compact", target_kbps);
+    strip_mp4_capture(target);
   } else {
     encode_photo(source, target, profile == L"compact");
   }
@@ -616,6 +822,7 @@ void encode(const fs::path& source, const fs::path& target, const std::wstring_v
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
+  const ProcessMemoryReport memory_report;
   try {
     init_apartment();
     if (argc == 3 && std::wstring_view(argv[1]) == L"identity") {
@@ -637,15 +844,28 @@ int wmain(int argc, wchar_t** argv) {
     }
     apply_media_process_limits();
     MediaFoundation foundation;
-    if (argc == 3 && std::wstring_view(argv[1]) == L"inspect") {
+    if (argc == 6 && std::wstring_view(argv[1]) == L"view-photo") {
+      view_photo(argv[2], std::stod(argv[3]), std::stod(argv[4]), std::stod(argv[5]));
+    } else if (argc == 3 && std::wstring_view(argv[1]) == L"thumbnail") {
+      thumbnail(argv[2]);
+    } else if (argc == 3 && std::wstring_view(argv[1]) == L"inspect") {
       emit(inspect(argv[2]), checked_size(argv[2]));
     } else if (argc == 4 && std::wstring_view(argv[1]) == L"verify") {
       const Media original = inspect(argv[2], true);
       const Media copy = inspect(argv[3], true);
       check_copy(original, copy);
       emit(copy, checked_size(argv[3]));
-    } else if (argc == 5 && std::wstring_view(argv[1]) == L"encode") {
-      encode(argv[2], argv[3], argv[4]);
+    } else if ((argc == 5 || argc == 6) && std::wstring_view(argv[1]) == L"encode") {
+      unsigned target_kbps = 0;
+      if (argc == 6) {
+        const std::wstring raw(argv[5]);
+        if (raw.empty() || raw.size() > 5 || raw.find_first_not_of(L"0123456789") != std::wstring::npos)
+          throw MediaFailure("invalid_command");
+        const auto value = std::stoul(raw);
+        if (value < 100 || value > 32000) throw MediaFailure("invalid_command");
+        target_kbps = static_cast<unsigned>(value);
+      }
+      encode(argv[2], argv[3], argv[4], target_kbps);
     } else {
       throw MediaFailure("invalid_command");
     }

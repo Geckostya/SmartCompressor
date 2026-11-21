@@ -2,13 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'job_history.dart';
+import 'local_jobs.dart';
 
-enum HistoryAction { report, clear }
+enum HistoryAction { report, clear, restore }
 
 Future<HistoryAction?> showHistoryTools(
   BuildContext context,
   int clearable, {
   bool allowClear = true,
+  List<LocalItem>? hidden,
 }) => showDialog<HistoryAction>(
   context: context,
   builder: (context) => AlertDialog(
@@ -16,12 +18,16 @@ Future<HistoryAction?> showHistoryTools(
     scrollable: true,
     content: Text(
       allowClear
-          ? 'Завершённых записей для очистки: $clearable. '
-                'Очистка убирает записи из истории и будущих отчётов. '
-                'Медиа и служебные записи для сверки сохраняются.'
+          ? 'Завершённых записей: $clearable. Файлы сохраняются. '
+                '${hidden == null ? '' : 'Вернуть записи можно через раздел «Скрытые».'}'
           : 'Отчёт доступен сейчас. Историю можно очистить после завершения работы.',
     ),
     actions: [
+      if (hidden != null && hidden.isNotEmpty)
+        TextButton(
+          onPressed: () => Navigator.pop(context, HistoryAction.restore),
+          child: Text('Скрытые (${hidden.length})'),
+        ),
       TextButton(
         autofocus: true,
         onPressed: () => Navigator.pop(context),
@@ -31,7 +37,7 @@ Future<HistoryAction?> showHistoryTools(
         onPressed: !allowClear || clearable == 0
             ? null
             : () => Navigator.pop(context, HistoryAction.clear),
-        child: const Text('Очистить историю'),
+        child: Text(hidden == null ? 'Очистить историю' : 'Скрыть завершённые'),
       ),
       FilledButton(
         onPressed: () => Navigator.pop(context, HistoryAction.report),
@@ -40,6 +46,53 @@ Future<HistoryAction?> showHistoryTools(
     ],
   ),
 );
+
+Future<Set<String>?> showHistoryArchive(
+  BuildContext context,
+  List<LocalItem> items,
+) {
+  final selected = <String>{};
+  return showDialog<Set<String>>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, update) => AlertDialog(
+        title: const Text('Скрытые результаты'),
+        scrollable: true,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Восстановление записи не перемещает файлы из корзины.'),
+            for (final item in items)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(item.name),
+                value: selected.contains(item.id),
+                onChanged: (value) => update(() {
+                  if (value == true) {
+                    selected.add(item.id);
+                  } else {
+                    selected.remove(item.id);
+                  }
+                }),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Закрыть'),
+          ),
+          FilledButton(
+            onPressed: selected.isEmpty
+                ? null
+                : () => Navigator.pop(context, selected),
+            child: const Text('Вернуть в историю'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
 
 Future<void> showDiagnosticReport(
   BuildContext context,
@@ -50,11 +103,24 @@ Future<void> showDiagnosticReport(
     builder: (context) => AlertDialog(
       scrollable: true,
       title: const Text('Диагностический отчёт'),
-      content: Text(
-        'Событий: ${report.eventCount}. В JSON войдут тип устройства, '
-        'ID заданий и попыток, порядок стадий, маршрут, коды причин и отметки о копии или квитанции. '
-        'Отчёт исключает имена и пути к файлам, хеши, медиа, геометки, '
-        'учётные данные и время устройства.',
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('Событий: ${report.eventCount}'),
+          const SizedBox(height: 16),
+          Text('В отчёте', style: Theme.of(context).textTheme.titleMedium),
+          const Text(
+            'Тип устройства, ID заданий и попыток, стадии, маршрут, '
+            'коды причин, отметки о копии и квитанции.',
+          ),
+          const SizedBox(height: 16),
+          Text('Не включается', style: Theme.of(context).textTheme.titleMedium),
+          const Text(
+            'Имена и пути файлов, хеши, медиа, геометки, '
+            'учётные данные и время устройства.',
+          ),
+        ],
       ),
       actions: [
         TextButton(

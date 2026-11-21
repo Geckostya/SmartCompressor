@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'sha256.dart';
+import 'media_limits.dart';
 import 'device_identity.dart';
 
 const companionProtocolVersion = 1;
@@ -189,7 +190,13 @@ final class CompanionClient {
     required String profile,
     required bool hasAudio,
     required int? bytes,
+    String? videoCodec,
+    String? audioCodec,
+    int? videoTargetKbps,
   }) {
+    if (videoTargetKbps != null && capabilities['videoTargetKbps'] != true) {
+      throw const CompanionError('unsupported_video_target');
+    }
     final media = capabilities['media'];
     final profiles = capabilities['profiles'];
     final metadata = capabilities['photoMetadata'];
@@ -198,6 +205,10 @@ final class CompanionClient {
     final reserve = capabilities['reserveBytes'] ?? 0;
     final quota = capabilities['quotaAvailable'];
     final aac = capabilities['aac'];
+    final outputReserve = capabilities['outputReserveBytes'];
+    final videoCodecs = capabilities['inputVideoCodecs'] ?? const ['video/avc'];
+    final audioCodecs =
+        capabilities['inputAudioCodecs'] ?? const ['audio/mp4a-latm'];
     if (media is! List ||
         profiles is! List ||
         metadata is! List ||
@@ -208,10 +219,25 @@ final class CompanionClient {
         reserve is! int ||
         reserve < 0 ||
         (quota != null && (quota is! int || quota < 0)) ||
-        (aac != null && aac is! bool)) {
+        (aac != null && aac is! bool) ||
+        videoCodecs is! List ||
+        videoCodecs.any((value) => value is! String) ||
+        audioCodecs is! List ||
+        audioCodecs.any((value) => value is! String) ||
+        (outputReserve != null &&
+            (outputReserve is! int ||
+                outputReserve < 1 ||
+                outputReserve > maximum))) {
       throw const CompanionError('invalid_response');
     }
     if (!media.contains(mime) ||
+        (mime == 'video/mp4' &&
+            hasAudio &&
+            audioCodec != null &&
+            !audioCodecs.contains(audioCodec)) ||
+        (mime == 'video/mp4' &&
+            videoCodec != null &&
+            !videoCodecs.contains(videoCodec)) ||
         (mime == 'video/mp4' && hasAudio && aac == false)) {
       throw const CompanionError('codec_unavailable');
     }
@@ -222,12 +248,17 @@ final class CompanionClient {
     if (bytes == null || bytes < 1 || bytes > maximum) {
       throw const CompanionError('file_limit');
     }
-    if (maximum > available ||
-        reserve > available - maximum ||
-        bytes > available - maximum - reserve) {
+    // Old companions reserve their advertised maximum. The newer additive
+    // field estimates output space; encoding still checks live disk resources.
+    final outputBudget = outputReserve is int
+        ? max(bytes, outputReserve)
+        : maximum;
+    if (outputBudget > available ||
+        reserve > available - outputBudget ||
+        bytes > available - outputBudget - reserve) {
       throw const CompanionError('no_space');
     }
-    if (quota is int && bytes > quota - maximum) {
+    if (quota is int && bytes > quota - outputBudget) {
       throw const CompanionError('companion_quota');
     }
   }
@@ -243,7 +274,9 @@ final class CompanionClient {
       const fields = ['item', 'attempt', 'sha256', 'bytes', 'mime', 'profile'];
       if (fields.every((field) => reply[field] == manifest[field]) &&
           (!reply.containsKey('hasAudio') ||
-              reply['hasAudio'] == manifest['hasAudio'])) {
+              reply['hasAudio'] == manifest['hasAudio']) &&
+          (manifest['videoTargetKbps'] == null ||
+              reply['videoTargetKbps'] == manifest['videoTargetKbps'])) {
         return;
       }
     }
@@ -276,14 +309,42 @@ final class CompanionClient {
     Map<String, dynamic> record,
   ) => _json('PUT', '/v1/jobs/$id/receipt', body: record);
 
-  Future<Map<String, dynamic>> upload(String id, File input, int length) async {
+  Future<Map<String, dynamic>> upload(
+    String id,
+    File input,
+    int length, {
+    void Function(int, int)? onProgress,
+  }) async {
     final request = await _open('PUT', '/v1/jobs/$id/input');
     request.contentLength = length;
     request.headers.contentType = ContentType.binary;
     try {
-      await request
-          .addStream(input.openRead())
-          .timeout(const Duration(minutes: 10));
+      // A progressing upload has no total wall-clock deadline. An independent
+      // watchdog also covers socket backpressure (a paused stream's own timeout
+      // would stop counting while the socket is stalled).
+      Timer? idle;
+      void progress() {
+        idle?.cancel();
+        idle = Timer(
+          _timeout,
+          () => request.abort(const CompanionError('transfer_timeout')),
+        );
+      }
+
+      var sent = 0;
+      progress();
+      try {
+        await request.addStream(
+          input.openRead().map((chunk) {
+            progress();
+            sent += chunk.length;
+            onProgress?.call(sent, length);
+            return chunk;
+          }),
+        );
+      } finally {
+        idle?.cancel();
+      }
       return await _reply(await request.close().timeout(_timeout));
     } catch (_) {
       request.abort();
@@ -299,9 +360,10 @@ final class CompanionClient {
     int length,
     String expectedHash, {
     bool verifyStoredResult = false,
+    void Function(int, int)? onProgress,
   }) async {
     if (length < 1 ||
-        length > 256 * 1024 * 1024 ||
+        length > maxMediaBytes ||
         !_digest.hasMatch(expectedHash)) {
       throw const CompanionError('invalid_result');
     }
@@ -312,9 +374,9 @@ final class CompanionClient {
     );
     var created = false;
     try {
-      final response = await request.close().timeout(
-        verifyStoredResult ? const Duration(minutes: 2) : _timeout,
-      );
+      final response = verifyStoredResult
+          ? await _closeWhileVerifying(request, id)
+          : await request.close().timeout(_timeout);
       if (response.statusCode != 200) {
         await _reply(response);
         throw const CompanionError('invalid_result');
@@ -333,6 +395,7 @@ final class CompanionClient {
       try {
         await for (final chunk in response.timeout(_timeout)) {
           received += chunk.length;
+          onProgress?.call(received, length);
           if (received > length) throw const CompanionError('result_length');
           hash.add(chunk);
           var offset = 0;
@@ -365,6 +428,47 @@ final class CompanionClient {
         }
       }
       rethrow;
+    }
+  }
+
+  Future<HttpClientResponse> _closeWhileVerifying(
+    HttpClientRequest request,
+    String id,
+  ) async {
+    Timer? idle;
+    var active = true;
+    var polling = false;
+    int? previous;
+    void advance() {
+      idle?.cancel();
+      idle = Timer(
+        const Duration(minutes: 2),
+        () => request.abort(const CompanionError('transfer_timeout')),
+      );
+    }
+
+    advance();
+    final poll = Timer.periodic(const Duration(seconds: 2), (_) async {
+      if (polling || !active) return;
+      polling = true;
+      try {
+        final value = (await status(id))['verificationBytes'];
+        if (active && value is int && (previous == null || value > previous!)) {
+          previous = value;
+          advance();
+        }
+      } on Object {
+        // An unreachable peer never extends the progress watchdog.
+      } finally {
+        polling = false;
+      }
+    });
+    try {
+      return await request.close();
+    } finally {
+      active = false;
+      poll.cancel();
+      idle?.cancel();
     }
   }
 

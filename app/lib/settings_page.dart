@@ -8,10 +8,16 @@ import 'local_jobs.dart';
 import 'media_profile_choice.dart';
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, required this.settings, required this.jobs});
+  const SettingsPage({
+    super.key,
+    required this.settings,
+    required this.jobs,
+    this.embedded = false,
+  });
 
   final AppSettings settings;
   final LocalJobs jobs;
+  final bool embedded;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -19,6 +25,10 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage>
     with WidgetsBindingObserver {
+  // Keep multiline labels inside the rounded border at accessibility sizes.
+  static final _actionStyle = OutlinedButton.styleFrom(
+    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+  );
   Map<String, Object?>? info;
   String? infoError;
   bool loadingInfo = true;
@@ -47,6 +57,7 @@ class _SettingsPageState extends State<SettingsPage>
 
   Future<void> _refreshInfo() async {
     final current = ++refresh;
+    setState(() => loadingInfo = true);
     try {
       final value = await AppSettings.channel.invokeMapMethod<String, Object?>(
         'settingsInfo',
@@ -109,9 +120,9 @@ class _SettingsPageState extends State<SettingsPage>
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
-        title: const Text('Сбросить профиль по умолчанию?'),
+        title: const Text('Сбросить настройки сжатия?'),
         content: Text(
-          'Выберем «Качество» отдельно для фото и видео и удаление даты и геометки JPEG для новых запусков. Задания, сопряжение и медиа сохранятся. Фото: ${widget.settings.value.photoDestination.relative}; видео: ${widget.settings.value.videoDestination.relative}.',
+          'Выберем «Качество» и сохранение даты и геометки фото/видео для новых запусков. Рабочую копию по умолчанию выключим. Задания, сопряжение и медиа сохранятся. Фото: ${widget.settings.value.photoDestination.relative}; видео: ${widget.settings.value.videoDestination.relative}.',
         ),
         actions: [
           TextButton(
@@ -121,7 +132,7 @@ class _SettingsPageState extends State<SettingsPage>
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Сбросить профиль'),
+            child: const Text('Сбросить настройки'),
           ),
         ],
       ),
@@ -131,7 +142,9 @@ class _SettingsPageState extends State<SettingsPage>
       widget.settings.value.copyWith(
         photoCompact: false,
         videoCompact: false,
-        keepPhotoMetadata: false,
+        keepPhotoMetadata: true,
+        keepVideoMetadata: true,
+        copyBeforeCompression: false,
       ),
       reset: true,
     );
@@ -184,12 +197,16 @@ class _SettingsPageState extends State<SettingsPage>
       context,
       ids.length,
       allowClear: !jobs.busy,
+      hidden: jobs.hiddenItems,
     );
     if (!mounted) return;
     switch (action) {
       case HistoryAction.clear:
         await jobs.clearHistory(ids);
         if (jobs.error != null) _message(jobs.error!);
+      case HistoryAction.restore:
+        final selected = await showHistoryArchive(context, jobs.hiddenItems);
+        if (selected != null) await jobs.setHistoryHidden(selected, false);
       case HistoryAction.report:
         final report = await jobs.diagnosticReport();
         if (report != null && mounted) {
@@ -202,17 +219,39 @@ class _SettingsPageState extends State<SettingsPage>
     }
   }
 
-  Widget _heading(String title) => Padding(
-    padding: const EdgeInsets.only(top: 18, bottom: 8),
-    child: Semantics(
-      header: true,
-      child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+  Widget _section(String title, IconData icon, List<Widget> children) => Card(
+    key: ValueKey('settings-$title'),
+    margin: const EdgeInsets.only(bottom: 18),
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(icon),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          ...children,
+        ],
+      ),
     ),
   );
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Настройки')),
+    appBar: widget.embedded ? null : AppBar(title: const Text('Настройки')),
     body: SafeArea(
       child: ListenableBuilder(
         listenable: changes,
@@ -236,200 +275,302 @@ class _SettingsPageState extends State<SettingsPage>
                     vertical: 12,
                   ),
                   children: [
-                    _heading('Профиль по умолчанию'),
-                    const Text(
-                      'Изменения действуют на новые запуски. '
-                      'Уже запущенные задания сохраняют свой профиль.',
+                    SizedBox(
+                      height: 4,
+                      child: settings.working
+                          ? const LinearProgressIndicator(
+                              semanticsLabel: 'Читаем или пишем настройки',
+                            )
+                          : null,
                     ),
-                    const SizedBox(height: 8),
-                    if (settings.working)
-                      const LinearProgressIndicator(
-                        semanticsLabel: 'Сохраняем или читаем настройки',
+                    _section('Сжатие', Icons.tune, [
+                      const Text('По умолчанию для новых заданий.'),
+                      const SizedBox(height: 18),
+                      MediaProfileChoice(
+                        photo: true,
+                        compact: settings.value.photoCompact,
+                        onChanged: settings.canEdit
+                            ? (value) => settings.save(
+                                settings.value.copyWith(photoCompact: value),
+                              )
+                            : null,
                       ),
-                    MediaProfileChoice(
-                      photo: true,
-                      compact: settings.value.photoCompact,
-                      onChanged: settings.canEdit
-                          ? (value) => settings.save(
-                              settings.value.copyWith(photoCompact: value),
-                            )
-                          : null,
-                    ),
-                    const SizedBox(height: 18),
-                    MediaProfileChoice(
-                      photo: false,
-                      compact: settings.value.videoCompact,
-                      onChanged: settings.canEdit
-                          ? (value) => settings.save(
-                              settings.value.copyWith(videoCompact: value),
-                            )
-                          : null,
-                    ),
-                    SwitchListTile(
-                      key: const Key('default-photo-metadata'),
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        'Сохранять доступные дату и геометку JPEG',
+                      const Divider(height: 36),
+                      MediaProfileChoice(
+                        photo: false,
+                        compact: settings.value.videoCompact,
+                        onChanged: settings.canEdit
+                            ? (value) => settings.save(
+                                settings.value.copyWith(videoCompact: value),
+                              )
+                            : null,
                       ),
-                      value: settings.value.keepPhotoMetadata,
-                      onChanged: settings.canEdit
-                          ? (value) => settings.save(
-                              settings.value.copyWith(keepPhotoMetadata: value),
-                            )
-                          : null,
-                    ),
-                    const Text(
-                      'Сжатие с потерями. Другие EXIF не переносятся. '
-                      'Профиль ПК требует удалить дату и геометку JPEG.',
-                    ),
-                    if (settings.error case final failure?)
-                      Semantics(liveRegion: true, child: Text(failure)),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        if (!settings.ready)
-                          TextButton(
-                            onPressed: settings.working
-                                ? null
-                                : settings.initialize,
-                            child: const Text('Повторить чтение настроек'),
-                          ),
-                        TextButton(
-                          onPressed: settings.working ? null : _reset,
-                          child: const Text('Сбросить профиль по умолчанию'),
+                      const Divider(height: 36),
+                      SwitchListTile(
+                        key: const Key('default-photo-metadata'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Сохранять дату и геометку JPEG'),
+                        value: settings.value.keepPhotoMetadata,
+                        onChanged: settings.canEdit
+                            ? (value) => settings.save(
+                                settings.value.copyWith(
+                                  keepPhotoMetadata: value,
+                                ),
+                              )
+                            : null,
+                      ),
+                      SwitchListTile(
+                        key: const Key('default-video-metadata'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Сохранять дату и геометку видео'),
+                        value: settings.value.keepVideoMetadata,
+                        onChanged: settings.canEdit
+                            ? (value) => settings.save(
+                                settings.value.copyWith(
+                                  keepVideoMetadata: value,
+                                ),
+                              )
+                            : null,
+                      ),
+                      SwitchListTile(
+                        key: const Key('working-copy'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'Создавать рабочую копию перед сжатием',
                         ),
-                      ],
-                    ),
-                    _heading('Хранение'),
-                    Text(
-                      'Фото: ${settings.value.photoDestination.relative} · ${settings.value.photoDestination.volumeLabel}',
-                    ),
-                    Text(
-                      'Видео: ${settings.value.videoDestination.relative} · ${settings.value.videoDestination.volumeLabel}',
-                    ),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        OutlinedButton(
+                        subtitle: const Text(
+                          'Занимает дополнительное место. Для неподдерживаемого прямого доступа предложим копию отдельно.',
+                        ),
+                        value: settings.value.copyBeforeCompression,
+                        onChanged: settings.canEdit
+                            ? (value) => settings.save(
+                                settings.value.copyWith(
+                                  copyBeforeCompression: value,
+                                ),
+                              )
+                            : null,
+                      ),
+                      ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        title: const Text('О качестве и метаданных'),
+                        children: const [
+                          Text(
+                            '«Качество» сохраняет больше деталей; «Меньший файл» сжимает сильнее. Размер и качество зависят от исходника.',
+                          ),
+                          SizedBox(height: 8),
+                          Text(
+                            'Дату и геометку можно сохранить только на телефоне. На ПК они удаляются; другие EXIF не переносятся. Активные задания сохраняют прежний профиль.',
+                          ),
+                        ],
+                      ),
+                      if (settings.error case final failure?)
+                        Semantics(liveRegion: true, child: Text(failure)),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          if (!settings.ready)
+                            TextButton(
+                              onPressed: settings.working
+                                  ? null
+                                  : settings.initialize,
+                              child: const Text('Повторить чтение настроек'),
+                            ),
+                          TextButton(
+                            onPressed: settings.working ? null : _reset,
+                            child: const Text('Сбросить настройки сжатия'),
+                          ),
+                        ],
+                      ),
+                    ]),
+                    _section('Сохранение', Icons.folder_outlined, [
+                      if (sdk is int && sdk >= 31)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Системный доступ к управлению медиа',
+                          ),
+                          subtitle: Text(
+                            info?['canManageMedia'] == true
+                                ? 'Включён. Оригиналы перемещаются только по вашему действию.'
+                                : 'Необязательно. Без него Android подтверждает корзину обычным запросом.',
+                          ),
+                          trailing: const Icon(Icons.open_in_new),
+                          onTap: nativeAction
+                              ? null
+                              : () => _native('openManageMediaSettings'),
+                        ),
+                      Text(
+                        'Фото',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      Text(
+                        '${settings.value.photoDestination.relative} · ${settings.value.photoDestination.volumeLabel}',
+                      ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          style: _actionStyle,
                           onPressed: settings.canEdit
                               ? () => _destination(true)
                               : null,
-                          child: const Text('Место для фото'),
+                          icon: const Icon(Icons.folder_open),
+                          label: const Text('Место для фото'),
                         ),
-                        OutlinedButton(
+                      ),
+                      const SizedBox(height: 18),
+                      Text(
+                        'Видео',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      Text(
+                        '${settings.value.videoDestination.relative} · ${settings.value.videoDestination.volumeLabel}',
+                      ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          style: _actionStyle,
                           onPressed: settings.canEdit
                               ? () => _destination(false)
                               : null,
-                          child: const Text('Место для видео'),
+                          icon: const Icon(Icons.folder_open),
+                          label: const Text('Место для видео'),
                         ),
-                      ],
-                    ),
-                    Text(
-                      free is int
-                          ? 'Свободно во внутреннем хранилище: ${(free / (1024 * 1024)).floor()} МиБ'
-                          : 'Свободное место пока неизвестно',
-                    ),
-                    const Text(
-                      'Копии сохраняются в системные альбомы. Экспорт в SAF-папки и облако пока не поддерживается. '
-                      'Завершённые рабочие файлы удаляются автоматически; '
-                      'при ошибке очистку можно повторить здесь.',
-                    ),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton(
-                        key: const Key('clean-completed-temporary'),
-                        onPressed:
-                            !jobs.busy &&
-                                jobs.canReadHistory &&
-                                jobs.cleanableTemporaryJobs > 0
-                            ? _clean
-                            : null,
-                        child: const Text('Очистить временные файлы'),
                       ),
-                    ),
-                    if (jobs.busy)
-                      const Text(
-                        'Очистка доступна после завершения текущей операции.',
+                      const Divider(height: 36),
+                      Text(
+                        free is int
+                            ? 'Внутренняя память: свободно ${(free / (1024 * 1024)).floor()} МиБ'
+                            : 'Свободное место во внутренней памяти неизвестно',
                       ),
-                    _heading('Разрешения'),
-                    const Text(
-                      'Доступ выдаётся только к выбранным файлам через окно '
-                      'Android. Если доступ потерян, выберите исходник заново. '
-                      'Удаление оригиналов запрашивается отдельно.',
-                    ),
-                    Text(
-                      enabled is bool
-                          ? 'Разрешение уведомлений: ${enabled ? 'включено' : 'выключено'}'
-                          : 'Разрешение уведомлений: неизвестно',
-                    ),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        OutlinedButton(
-                          onPressed: nativeAction
-                              ? null
-                              : () => _native('configureNotifications'),
-                          child: const Text('Уведомления Android'),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: loadingInfo ? null : _refreshInfo,
+                          child: const Text('Обновить свободное место'),
                         ),
-                        OutlinedButton(
-                          onPressed: nativeAction
-                              ? null
-                              : () => _native('openAppSettings'),
-                          child: const Text('Разрешения Android'),
-                        ),
-                      ],
-                    ),
-                    _heading('Помощь'),
-                    const Text(
-                      'На телефоне можно сжимать без сети. Для ПК включите '
-                      'приём в спутнике и добавьте приглашение в «Компьютер». '
-                      'Готовность на ПК ещё не означает сохранение на телефоне.',
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'После прерывания откройте очередь и выберите '
-                      '«Сверить и продолжить» или показанный повтор. '
-                      'Приложение проверит прежнюю попытку. При ошибке сохранения можно изменить место для готовой копии без повторного сжатия. Если исход прежней публикации неизвестен, подключите старый накопитель для сверки.',
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Исходники остаются. После проверки сохранённой копии '
-                      'можно отдельно запросить корзину Android. '
-                      'Срок хранения задаёт система.',
-                    ),
-                    _heading('Версия и диагностика'),
-                    Text(
-                      version is String && code is int
-                          ? 'Версия $version ($code)${sdk is int ? ' · Android API $sdk' : ''}'
-                          : 'Версия установленного приложения неизвестна',
-                    ),
-                    const Text(
-                      'Эта версия работает без оплаты и подписки. '
-                      'Оба маршрута доступны бесплатно.',
-                    ),
-                    if (loadingInfo)
-                      const LinearProgressIndicator(
-                        semanticsLabel: 'Читаем сведения Android',
                       ),
-                    if (infoError case final failure?)
-                      Semantics(liveRegion: true, child: Text(failure)),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        TextButton(
-                          onPressed: _refreshInfo,
-                          child: const Text('Обновить сведения'),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          style: _actionStyle,
+                          key: const Key('clean-completed-temporary'),
+                          onPressed:
+                              !jobs.busy &&
+                                  jobs.canReadHistory &&
+                                  jobs.cleanableTemporaryJobs > 0
+                              ? _clean
+                              : null,
+                          icon: const Icon(Icons.cleaning_services_outlined),
+                          label: const Text('Очистить временные файлы'),
                         ),
-                        OutlinedButton(
-                          onPressed: jobs.canReadHistory ? _history : null,
-                          child: const Text('История и диагностика'),
+                      ),
+                      if (jobs.busy)
+                        const Text(
+                          'Очистка доступна после завершения текущей операции.',
                         ),
-                      ],
-                    ),
+                      ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        title: const Text('Что хранится на телефоне'),
+                        children: const [
+                          Text(
+                            'Копии сохраняются в системную галерею. Облако и SAF-папки как место результата пока не поддерживаются.',
+                          ),
+                          SizedBox(height: 8),
+                          Text(
+                            'Для проверки нужны рабочие копии исходников; для результата — дополнительное место. Очистка сохраняет оригиналы, опубликованные копии, историю и незавершённые задания.',
+                          ),
+                        ],
+                      ),
+                    ]),
+                    _section('Доступ Android', Icons.security_outlined, [
+                      Text(
+                        enabled is bool
+                            ? 'Уведомления о прогрессе: ${enabled ? 'разрешены' : 'выключены'}'
+                            : 'Уведомления о прогрессе: неизвестно',
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          OutlinedButton(
+                            style: _actionStyle,
+                            onPressed: nativeAction
+                                ? null
+                                : () => _native('configureNotifications'),
+                            child: const Text('Уведомления Android'),
+                          ),
+                          OutlinedButton(
+                            style: _actionStyle,
+                            onPressed: nativeAction
+                                ? null
+                                : () => _native('openAppSettings'),
+                            child: const Text('Разрешения Android'),
+                          ),
+                        ],
+                      ),
+                      ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        title: const Text('Когда нужен доступ'),
+                        children: const [
+                          Text(
+                            'Файлы выбираете вы в галерее или системном окне. После отзыва доступа выберите исходник снова. Уведомления запрашиваются отдельно; без них прогресс остаётся в приложении.',
+                          ),
+                        ],
+                      ),
+                    ]),
+                    _section('Помощь и диагностика', Icons.help_outline, [
+                      ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        title: const Text('Оригиналы и восстановление'),
+                        children: const [
+                          Text(
+                            'Оригиналы остаются на месте. Удаление доступно отдельно после проверки сохранённой копии, через системную корзину Android; время хранения задаёт система.',
+                          ),
+                          SizedBox(height: 8),
+                          Text(
+                            'Прогресс и готовые копии находятся в «Заданиях». «Готово на ПК» ещё не означает сохранение на телефоне. При прерывании откройте задание и выполните сверку; не удаляйте рабочие файлы до её завершения.',
+                          ),
+                          SizedBox(height: 8),
+                          Text(
+                            'Если результат потерял геометку, остановите работу и передайте отчёт диагностики без исходных медиа.',
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        version is String && code is int
+                            ? 'Версия $version ($code)${sdk is int ? ' · Android API $sdk' : ''}'
+                            : 'Версия установленного приложения неизвестна',
+                      ),
+                      if (loadingInfo)
+                        const LinearProgressIndicator(
+                          semanticsLabel: 'Читаем сведения Android',
+                        ),
+                      if (infoError case final failure?)
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Semantics(liveRegion: true, child: Text(failure)),
+                            TextButton(
+                              onPressed: loadingInfo ? null : _refreshInfo,
+                              child: const Text('Повторить чтение сведений'),
+                            ),
+                          ],
+                        ),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          OutlinedButton(
+                            style: _actionStyle,
+                            onPressed: jobs.canReadHistory ? _history : null,
+                            child: const Text('История и диагностика'),
+                          ),
+                        ],
+                      ),
+                    ]),
                   ],
                 ),
               ),

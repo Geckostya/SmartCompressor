@@ -13,6 +13,10 @@ class SelectionThumbnailView extends StatefulWidget {
     required this.mime,
     required this.digest,
     this.regenerate,
+    this.large = false,
+    this.original = true,
+    this.uri,
+    this.revision = '',
   });
   final SelectionThumbnails store;
   final String id;
@@ -20,6 +24,10 @@ class SelectionThumbnailView extends StatefulWidget {
   final String? mime;
   final String? digest;
   final Future<Uint8List?> Function()? regenerate;
+  final bool large;
+  final bool original;
+  final String? uri;
+  final String revision;
 
   @override
   State<SelectionThumbnailView> createState() => _SelectionThumbnailViewState();
@@ -40,15 +48,25 @@ class _SelectionThumbnailViewState extends State<SelectionThumbnailView> {
     super.didUpdateWidget(old);
     if (old.id != widget.id ||
         old.digest != widget.digest ||
+        old.uri != widget.uri ||
+        old.revision != widget.revision ||
         old.store != widget.store) {
       _read();
     }
   }
 
   void _read() {
-    _future = widget.digest == null
+    _future = _load();
+  }
+
+  Future<Uint8List?> _load() async {
+    if (widget.digest != null) {
+      final bytes = await widget.store.load(widget.id, widget.digest!);
+      if (bytes != null) return bytes;
+    }
+    return widget.uri == null
         ? null
-        : widget.store.load(widget.id, widget.digest!);
+        : widget.store.loadUri(widget.id, widget.uri!, widget.revision);
   }
 
   Future<void> _retry() async {
@@ -84,8 +102,9 @@ class _SelectionThumbnailViewState extends State<SelectionThumbnailView> {
         );
 
   @override
-  Widget build(BuildContext context) => SizedBox.square(
-    dimension: 64,
+  Widget build(BuildContext context) => SizedBox(
+    width: widget.large ? double.infinity : 64,
+    height: widget.large ? 192 : 64,
     child: ClipRRect(
       borderRadius: BorderRadius.circular(8),
       child: ColoredBox(
@@ -115,9 +134,21 @@ class _SelectionThumbnailViewState extends State<SelectionThumbnailView> {
                     fit: StackFit.expand,
                     children: [
                       Image(
-                        semanticLabel: 'Миниатюра исходника ${widget.name}',
+                        semanticLabel:
+                            'Миниатюра ${widget.original ? 'исходника' : 'файла'} ${widget.name}',
                         image: selectionThumbnailImage(bytes),
                         fit: BoxFit.cover,
+                        frameBuilder: (context, child, frame, synchronous) =>
+                            frame == null
+                            ? const Center(
+                                child: SizedBox.square(
+                                  dimension: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              )
+                            : child,
                         errorBuilder: (context, error, stack) => _missing(),
                       ),
                       if (widget.mime == 'video/mp4')
